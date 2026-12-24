@@ -24,10 +24,69 @@ test('再配信・取消・逆順到着',async()=>{
  assert.equal(await send([undo(2),m,undo(3),msg(3,'遅延')]),200);
  assert.deepEqual(rows().map(r=>[r.body,r.sender]),[[null,null],[null,null]]);
 });
-for(const type of ['leave','stop']) test(type+'で停止し再登録不可',async()=>{
+test('退出で恒久停止し再登録・再開不可',async()=>{
  const {start,msg,send,rows}=fixture();
- await send([start,msg(2,'before'),type==='leave'?{...msg(3,''),type}:msg(3,'/asista stop'),start,msg(4,'after')]);
+ await send([start,msg(2,'before'),{...msg(3,''),type:'leave'},start,
+   msg(4,'/asista start','test','admin'),msg(5,'after')]);
  assert.deepEqual(rows().map(r=>r.body),['before']);
+});
+test('停止と再開を繰り返せる・制御コマンドは保存しない',async()=>{
+ const {start,msg,send,rows,sql}=fixture();
+ const resume=i=>msg(i,'/asista start','test','admin');
+ assert.equal(await send([start,msg(2,'a'),msg(3,'/asista stop'),msg(4,'b'),resume(5),msg(6,'c'),
+   msg(7,'/asista stop','test','admin'),msg(8,'d'),msg(9,'/asista start','test','admin2'),msg(10,'e')]),200);
+ assert.deepEqual(rows().map(r=>r.body),['a','c','e']);
+ assert.equal(sql.prepare('SELECT count(*) n FROM control').get().n,4);
+});
+test('再開は管理者のみ',async()=>{
+ const {start,msg,send,rows,env}=fixture();
+ const noUser={...msg(4,'/asista start'),source:{type:'group',groupId:'test'}};
+ await send([start,msg(2,'/asista stop'),msg(3,'/asista start'),noUser,
+   msg(5,'/asista start','test','admin '),msg(6,'x')]);
+ assert.deepEqual(rows(),[]);
+ env.ADMIN_USER_IDS=undefined;
+ await send([msg(7,'/asista start','test','admin'),msg(8,'y')]);
+ assert.deepEqual(rows(),[]);
+ env.ADMIN_USER_IDS='admin';
+ await send([msg(9,'/asista start','test','admin'),msg(10,'z')]);
+ assert.deepEqual(rows().map(r=>r.body),['z']);
+});
+test('制御の再配信は一度だけ反映',async()=>{
+ const {start,msg,send,rows,sql}=fixture();
+ const s=msg(2,'/asista stop'),r=msg(4,'/asista start','test','admin');
+ await send([start,s,s,msg(3,'a'),r,r,msg(5,'b'),s]);
+ assert.deepEqual(rows().map(r=>r.body),['b']);
+ assert.equal(sql.prepare('SELECT count(*) n FROM control').get().n,2);
+});
+test('順序逆転: 遅れた停止は停止期間の発言を消し、時刻で判定する',async()=>{
+ const {start,msg,send,rows}=fixture();
+ await send([start,msg(2,'before'),msg(4,'during'),msg(7,'after')]);
+ await send([msg(6,'/asista start','test','admin'),msg(3,'/asista stop')]);
+ await send([msg(5,'late-during'),msg(8,'late-after')]);
+ assert.deepEqual(rows().map(r=>r.body),['before','after','late-after']);
+});
+test('同時刻の停止と再開は停止を優先',async()=>{
+ const {start,msg,send,rows}=fixture();
+ const r={...msg(3,'/asista start','test','admin'),message:{type:'text',id:'r',text:'/asista start'}};
+ await send([start,r,msg(3,'/asista stop'),msg(4,'x')]);
+ assert.deepEqual(rows(),[]);
+});
+test('停止中も送信取消を反映',async()=>{
+ const {start,msg,send,rows}=fixture();
+ const undo=(i,id)=>({...msg(i,''),type:'unsend',unsend:{messageId:String(id)}});
+ await send([start,msg(2,'a'),msg(3,'/asista stop'),undo(4,2),undo(5,9)]);
+ assert.deepEqual(rows().map(r=>[r.body,r.sender,r.withdrawn]),[[null,null,1],[null,null,1]]);
+ await send([msg(9,'late')]);
+ assert.equal(rows()[1].body,null);
+});
+test('期限前の制御は最新1件だけ残し、長期停止を維持',async()=>{
+ const {start,msg,send,rows,env,sql}=fixture();
+ await send([start,msg(2,'/asista stop'),msg(3,'/asista start','test','admin'),msg(4,'/asista stop')]);
+ sql.exec("UPDATE control SET at=at-8*86400000");
+ await worker.scheduled({},env);
+ assert.deepEqual(sql.prepare('SELECT action FROM control').all().map(r=>r.action),['stop']);
+ await send([msg(5,'x')]);
+ assert.deepEqual(rows(),[]);
 });
 test('7日経過後の削除',async()=>{
  const {start,msg,send,rows,env,sql}=fixture();

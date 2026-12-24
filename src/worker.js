@@ -19,7 +19,7 @@ export default {
     if(!Array.isArray(payload?.events)) return new Response(null,{status:400});
     try {
       const now=Date.now();
-      const batch=payload.events.flatMap(e=>statements(env.DB,e,env.PAIR_CODE,now));
+      const batch=(await Promise.all(payload.events.map(e=>statements(env,e,now)))).flat();
       if(batch.length) await env.DB.batch(batch);
       return new Response('OK');
     } catch { return new Response(null,{status:503}); }
