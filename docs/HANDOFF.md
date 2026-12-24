@@ -7,6 +7,7 @@
 ## 現在の状態
 
 - v0.1.0 のソースを正式リポジトリに統合済み。`npm run check`（テスト 8 件、デモ、Wrangler ビルド、smoke）が通る。
+- 開発用の wrangler を 4.177.0 に更新済み（Node 22.19 以上が必要）。`npm audit` は 0 件。更新後は `npm run check` のみ実施し、Cloudflare への再デプロイはしていない（稼働中の Worker は 4.167.0 でビルドしたもの。Worker のコードは同じ）。
 - Cloudflare テスト環境を okapi3@mac.com の個人アカウントに構築済み。
 
 | 項目 | 値 |
@@ -42,11 +43,10 @@ LINE 側（完了済み、MUSE 担当）:
 2. MUSE: LINE Developers で Webhook URL を設定・検証する。
 3. テストグループで `/asista <コード>` を送り、`room` に 1 件入ることを確認後、`npx wrangler secret delete PAIR_CODE`。
 4. 架空のテキスト送信、送信取消、`/asista stop` を実機で確認する（README「管理者だけが確認するコマンド」）。
-5. GitHub へ push（okapi の確認後）。
+5. 次にコードを変えて deploy するときは、wrangler 4.177.0 でビルドされる。deploy 後に公開 URL で 401 / 404 を再確認する。
 
 ## 残作業・既知の課題
 
-- `npm audit` で wrangler 4.167.0 が依存する `ws` に high 判定の脆弱性（ローカル開発用の Miniflare のみ。Worker 本体には含まれない）。wrangler 4.177.0 以上へ上げれば解消見込み。上げる場合は `npm run check` と dry-run で確認する。
 - 実案件投入前に必要なもの: 権限分離、参加者変更時の再同意、削除と障害の監視、実機検証。
 - AI 連携、自動返信、TaskGarage 同期、閲覧画面は未着手（指示待ち）。
 - テスト終了時は Webhook、Worker、D1 を片付ける。

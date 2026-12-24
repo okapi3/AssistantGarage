@@ -18,7 +18,7 @@ LINE のテストグループ 1 室でテキストを受信・保存する試作
 
 ## 環境構築（別の Mac で clone して再現する）
 
-前提: Node.js 22.13 以上（`.nvmrc` は 24。Node 24.12.0 で確認済み）、npm、Git。
+前提: Node.js 22.19 以上（wrangler 4.177.0 の要件）（`.nvmrc` は 24。Node 24.12.0 で確認済み）、npm、Git。
 
 ```sh
 git clone https://github.com/okapi3/AssistantGarage.git

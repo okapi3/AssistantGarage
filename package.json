@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.19.0"
   },
   "scripts": {
     "test": "node --test test.mjs",
@@ -14,6 +14,6 @@
     "check": "npm test && npm run demo && npm run smoke"
   },
   "devDependencies": {
-    "wrangler": "4.167.0"
+    "wrangler": "4.177.0"
   }
 }
