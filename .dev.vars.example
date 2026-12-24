@@ -4,3 +4,5 @@
 LINE_CHANNEL_SECRET=dummy-local-secret
 # 32 桁の 16 進数。openssl rand -hex 16 で生成する。
 PAIR_CODE=
+# 再開（/asista start）できる LINE ユーザー ID。カンマ区切り。未設定なら誰も再開できない。
+ADMIN_USER_IDS=

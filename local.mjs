@@ -1,16 +1,17 @@
 import {DatabaseSync} from 'node:sqlite';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
 import {createHmac} from 'node:crypto';
 import worker from './src/worker.js';
 export function fixture(){
  const sql=new DatabaseSync(':memory:');
- sql.exec(readFileSync('migrations/0001.sql','utf8'));
+ for(const f of readdirSync('migrations').filter(f=>f.endsWith('.sql')).sort())
+   sql.exec(readFileSync('migrations/'+f,'utf8'));
  const DB={
    prepare:s=>({bind:(...p)=>({run:()=>sql.prepare(s).run(...p)})}),
    batch:items=>{sql.exec('BEGIN');try{items.forEach(x=>x.run());sql.exec('COMMIT')}
      catch(err){sql.exec('ROLLBACK');throw err}}
  };
- const env={DB,LINE_CHANNEL_SECRET:'dummy',PAIR_CODE:'a'.repeat(32)};
+ const env={DB,LINE_CHANNEL_SECRET:'dummy',PAIR_CODE:'a'.repeat(32),ADMIN_USER_IDS:'admin, admin2'};
  const t=Date.now()-10000;
  const msg=(i,text,groupId='test',userId='client')=>({type:'message',mode:'active',
     source:{type:'group',groupId,userId},message:{type:'text',id:String(i),text},timestamp:t+i});
