@@ -20,7 +20,7 @@
 | 項目 | 値 |
 | --- | --- |
 | D1 | `asista-test`（ID `ebe7acee-ecea-4423-9a77-4a501380ef9a`、APAC）。`0001.sql`〜`0006.sql` 適用済み（0004〜0006 は 2026-12-25 14:54:36 UTC） |
-| Worker | `assistant-garage-test`、現行バージョン ID `26f6442e-a89a-4bfd-a98c-9dcbe381846b`（2026-12-25 23:19 頃、main `1f76fa3` を再デプロイ。中身は `6460f09e`（23:13、精度改善入り）と同じ。ホールドアウト評価用の版のアップロード後に最新版を本番に揃えるため。AI は無効のまま） |
+| Worker | `assistant-garage-test`、現行バージョン ID `f9e519ab-dbb3-4566-b9c9-d3b3f9f113de`（2026-12-26 00:06 JST、main `fec670d`、v0.3.1。AI は無効のまま）。前の版は `5f41fb59-b59c-493f-8076-5901bbe917e9`（2026-12-25 23:54、v0.3.0） |
 | Cron | `*/5 * * * *`（清掃と解析。重い清掃は毎時 15 分のみ） |
 | Webhook URL | `https://assistant-garage-test.okapi-community.workers.dev/line/webhook` |
 | 秘密値（名前のみ） | `LINE_CHANNEL_SECRET`・`ADMIN_USER_IDS`・`OPENAI_API_KEY`・`ID_HASH_KEY` 登録済み。`PAIR_CODE` 削除済み。`ID_HASH_KEY` は 2026-12-25 にユーザーの明示指示でエージェントが `openssl rand -hex 32` をパイプで登録（値は画面・ファイルに出していない。一度決めたら変えない） |
