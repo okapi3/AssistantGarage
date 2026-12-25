@@ -10,6 +10,10 @@
 - 2026-12-25 夜、承認を得て架空データだけで実 API 検証を実施（68 件 × 3 回、238 回、$0.0658）。結果は [docs/eval/2026-12-25-real-api.md](eval/2026-12-25-real-api.md)。検証コードは `eval/`（[PR #3](https://github.com/okapi3/AssistantGarage/pull/3) でマージ済み）。
 - 続けて精度改善（未了承の依頼と時期をぼかす約束を要確認に、プロンプトに社交辞令・複数成果物の扱いを追記）を実装し、再検証（68 件 × 1 回 + 不安定だった 13 件 × 2 回、111 回、$0.0232。累計 $0.0890 / 上限 $0.10）。結果は [docs/eval/2026-12-25-real-api-after.md](eval/2026-12-25-real-api-after.md)。[PR #4](https://github.com/okapi3/AssistantGarage/pull/4) でマージし、デプロイ済み（AI は無効のまま）。
 - `npm run check`（テスト 106 件 = 既存 14・架空シナリオ 71・単体 21、デモ、Wrangler ビルド、Miniflare D1 での結合確認）が main で通る。
+- **v0.3.0 をブランチ `feat/v0.3.0` に実装済み（未 push・未マージ・未デプロイ、移行 0004〜0006 は本番に未適用）。** 事実の版管理・依頼とタスクの分離・条件付きの約束の 3 機能。`npm run check` はテスト 143 件で通る（既存 106 件のうち 2 件は「未了承の依頼はタスクでなく依頼にする」仕様変更に合わせて更新）。
+  - コミットは機能ごと: `refactor`（挙動を変えない準備）→ 事実の版管理（0004）→ 依頼とタスクの分離（0005）→ 条件付きの約束（0006）→ `chore`（再生評価スクリプト）。各機能は単独でも 2 つ同時でも `git revert` が衝突せず、戻した状態で `npm run check` が通ることを確認済み。コードだけ戻して移行を残した状態（本番で移行を適用したあとの切り戻し）も確認済み。
+  - 既存データの保護: 移行ごとのテスト（`tests/migration-0004〜0006.test.mjs`）で、v0.2 時点の架空データの全テーブルの行が移行の前後で変わらないことを確認。本番 D1 のスキーマだけ（`--no-data`）を書き出し、0001〜0003 から作るスキーマと一致すること、そのスキーマに架空データを入れて 0004〜0006 を当てても既存行が変わらず外部キー違反・整合性エラーが無いことを確認した。本番の解析結果のテーブルは全て 0 行、`memory` 6 行（移行は触らない）。
+  - 改善前後の精度: 記録済みの実 API 出力を両方のコードに通し直して比較（課金なし）。判定・ホールドアウトの指標とも改善前と同じで悪化なし。未了承の依頼は要確認タスクから返答待ちの依頼に移った（ホールドアウトでタスク 19 → 16 件、開発用 58 → 52 件）。結果は [docs/eval/2026-12-25-v0.3.0-replay.md](eval/2026-12-25-v0.3.0-replay.md)。新しい項目を AI が使ったときの精度は実 API の再検証が必要（予算上限の変更の承認が要る）。
 - Cloudflare テスト環境は okapi3@mac.com の個人アカウント。
 
 | 項目 | 値 |
@@ -49,18 +53,30 @@ LINE 側（MUSE 担当、設定済み）:
 - 根拠の発言が取消されたら結果を無効化し、他の根拠の発言を再解析に回す。
 - AI 出力は `src/core/validate.js` で再検証（根拠なし・存在しない参照・指示文だけが根拠の結果は捨て、確信度 0.6 未満、期限が曖昧、相手が未了承、根拠の発言に時期をぼかす表現があるものは要確認）。
 
+## v0.3.0 の設計メモ
+
+- 事実: `fact_subjects`（対象、key は F1 …）と `facts.state`（proposed / confirmed / superseded / rejected / withdrawn）。AI は open_facts の key を target にして op（assert / propose / confirm / reject / withdraw）を返す。対象の分からない確定・却下は要確認の事実に、確信の低い確定は提案に倒す。確定の発言が取消されたら、置き換えた版を確定に戻す（`src/core/facts.js`）。
+- 依頼: `requests`（key は R1 …、状態 received / awaiting_reply / accepted / declined / answered / cancelled / invalidated）と `request_revisions`。AI が `commitment=false` のタスクを返しても、依頼のあとに相手が発言していなければ依頼に変換する（発言していれば従来どおり要確認タスク）。了承でタスクを作り（`tasks.request_id`）、段階（`tasks.stage`）は前にだけ進める（差し戻しを除き、戻る報告は要確認）。
+- 導出ボール: 返答待ちの依頼は依頼された人に、確認待ちのタスクは依頼者に `reply` のボールを作る（`balls.origin='derived'`、解析のたびに作り直す）。AI が同じ人に返答・作業のボールを付けていれば作らない。
+- 条件付きの約束: `tasks.strength`（firm / conditional / tentative）と `tasks.trigger_text`。社交辞令（social）はタスクにしない。
+- 確定 batch の順: 要約・ボール → 事実 → タスク → 依頼 → 取消済み根拠の無効化 → 事実の復元 → 予算精算 → 導出ボール → ジョブ完了 → 約束の強さ → ロック解除。
+- `evidence` は種別 `request` を足すため 0005 で作り直す（行はそのまま移し、索引も作り直す）。
+
 ## 次の作業
 
-1. okapi: 設計提案とロードマップ（[docs/design/v0.3-roadmap.md](design/v0.3-roadmap.md)）と、ホールドアウト評価（[docs/eval/2026-12-25-holdout.md](eval/2026-12-25-holdout.md)）を確認し、v0.3.0 の着手（事実の版管理を最優先、依頼とタスクの分離）を判断する。
-2. 残る改善候補（v0.3 で扱う。詳細は設計提案）:
-   - 古い事実が有効なまま残る（ホールドアウトの現在値 1/4、sched-01）→ 事実の版管理（3 章）
-   - 返答待ちの検出率 67%（「折り返します」「ご確認お願いします」を作業扱い）→ 依頼とタスクの分離（1 章）
-   - 条件付きの約束（「回答が来たら共有します」）が要確認になる → conditional の扱い（2 章）
+1. okapi: v0.3.0（ブランチ `feat/v0.3.0`）と比較結果（[docs/eval/2026-12-25-v0.3.0-replay.md](eval/2026-12-25-v0.3.0-replay.md)）を確認し、push・PR・マージを判断する。
+2. （マージ後、承認を得て main から 1 台で）本番への反映:
+   - 適用前に Time Travel の復元ポイントを控える（`npx wrangler d1 time-travel info asista-test`）。
+   - `npx wrangler d1 migrations apply asista-test --remote`（0004〜0006）→ 行数を前後で比べる → `npx wrangler deploy`。AI は無効のまま。
+   - 切り戻すときは、該当機能のコミットを `git revert` し、移行ファイルは残して（`git checkout <revert 前> -- migrations/000N.sql`）デプロイする。移行は追加のみなので旧コードはそのまま動く。ただし事実の版管理を戻すと、置き換え済み（superseded）の古い事実も有効な事実として読まれる。
+3. （別承認が必要）新しい項目を使った精度の実 API 再検証。見込み費用はホールドアウト約 $0.008、開発用約 $0.022。累計予算の残りは約 $0.005 なので上限の変更の承認が要る。
+4. 残る改善候補（詳細は設計提案 [docs/design/v0.3-roadmap.md](design/v0.3-roadmap.md)）:
+   - Project モデル、会議・音声文字起こしの取り込み（設計のみ）
    - 「来週」など日付が一意に決まらない期限で、了承済みでも要確認になることがある（who-01、colloq-04）
    - 名前での指名（「B さん、C さん」）は仮名と結び付けられない（group-01）
-3. （別承認が必要）テストグループでの AI 有効化: `AI_ENABLED="true"` で deploy、`ai_settings.enabled='1'`、管理者が `/asista ai on`。
-4. v0.2.0 の確認が済んだら `backups/` のエクスポート（0002 前・0003 前）を削除する。
-5. 実 API 検証を再実行するときは、`eval/.local/token.js`（Git 管理外）を作り直し、`npx wrangler versions upload -c eval/wrangler.toml` で検証用の版を上げる。終わったら main を再デプロイして最新版を本番に揃える。
+5. （別承認が必要）テストグループでの AI 有効化: `AI_ENABLED="true"` で deploy、`ai_settings.enabled='1'`、管理者が `/asista ai on`。
+6. v0.2.0 の確認が済んだら `backups/` のエクスポート（0002 前・0003 前）を削除する。
+7. 実 API 検証を再実行するときは、`eval/.local/token.js`（Git 管理外）を作り直し、`npx wrangler versions upload -c eval/wrangler.toml` で検証用の版を上げる。終わったら main を再デプロイして最新版を本番に揃える。
 
 ## 残作業・既知の課題
 
