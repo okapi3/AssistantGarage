@@ -1,18 +1,21 @@
 // 実 API 検証の実行役。解析の流れ（マスキング・入力組み立て・検証・確定）はローカルのメモリ内 SQLite で本番と同じコードを通し、
 // OpenAI の呼び出しだけを検証用 Worker（Version URL）に中継する。架空の会話だけを使い、本番 D1 には接続しない。
 // 使い方: EVAL_URL=https://<version>-assistant-garage-test.<subdomain>.workers.dev node eval/run.mjs [--pass 1] [--only id,id]
-//         [--set holdout]（改善に使っていない新規シナリオ） [--concurrency 4]
+//         [--set holdout]（改善に使っていない新規シナリオ） [--concurrency 4] [--max-usd 0.10]（この実行での上限）
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {aiFixture, GROUP, USERS, MIN} from '../tests/helpers.mjs';
 import {SCHEMA, SYSTEM_PROMPT} from '../src/core/prompt.js';
 import * as budget from '../src/budget/budget.js';
 
-const LIMIT = 0.10;
+// 架空データの実 API 検証は月額合計 $1 まで（AGENTS.md）。台帳は日本時間の月ごとに集計する。
+const LIMIT = 1.00;
+const MONTH = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 7);
 const MAX_OUTPUT = 2000;
 const arg = name => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
 const set = arg('--set') ?? 'cases';
 const cases = set === 'holdout' ? (await import('./holdout.mjs')).holdout : (await import('./cases.mjs')).cases;
 const CONCURRENCY = Number(arg('--concurrency') ?? 4);
+const RUN_LIMIT = Number(arg('--max-usd') ?? 0.10);
 const pass = Number(arg('--pass') ?? 1);
 const only = arg('--only')?.split(',');
 const url = process.env.EVAL_URL;
@@ -20,7 +23,10 @@ if (!url) throw new Error('EVAL_URL が未設定');
 const {TOKEN} = await import('./.local/token.js');
 mkdirSync('eval/.local', {recursive: true});
 const ledgerPath = 'eval/.local/ledger.json';
-const ledger = existsSync(ledgerPath) ? JSON.parse(readFileSync(ledgerPath, 'utf8')) : {spent: 0, calls: 0};
+const saved = existsSync(ledgerPath) ? JSON.parse(readFileSync(ledgerPath, 'utf8')) : null;
+// 月の記録が無い台帳は 2026-12 の分（v0.2 の検証）。
+const ledger = saved && (saved.month ?? '2026-12') === MONTH ? {...saved, month: MONTH} : {month: MONTH, spent: 0, calls: 0};
+const startSpent = ledger.spent;
 const saveLedger = () => writeFileSync(ledgerPath, JSON.stringify(ledger));
 let reserved = 0, halted = null;
 
@@ -43,7 +49,7 @@ async function runCase(c) {
     const sent = JSON.stringify(req.input);
     for (const id of [GROUP, ...USERS, ...f.ids]) if (sent.includes(id)) throw new Error('送信内容に ID が含まれる');
     const worst = budget.estimateCost(p, budget.estimateTokens(SYSTEM_PROMPT.length + sent.length + JSON.stringify(SCHEMA).length), MAX_OUTPUT);
-    if (halted || ledger.spent + reserved + worst > LIMIT) {
+    if (halted || ledger.spent + reserved + worst > LIMIT || ledger.spent - startSpent + reserved + worst > RUN_LIMIT) {
       halted ??= 'budget';
       return {status: 'error', retryable: false, usage: {input: 0, cachedInput: 0, cacheWrite: 0, output: 0, reasoning: 0}, errorCode: 'eval_budget_stop'};
     }
@@ -117,4 +123,4 @@ await Promise.all(Array.from({length: CONCURRENCY}, async () => {
 results.sort((a, b) => todo.indexOf(cases.find(c => c.id === a.id)) - todo.indexOf(cases.find(c => c.id === b.id)));
 const file = `eval/.local/results-${set === 'holdout' ? 'holdout-' : ''}pass${pass}${only ? '-partial' : ''}.json`;
 writeFileSync(file, JSON.stringify({pass, finished: new Date().toISOString(), halted, results}, null, 1));
-out(`\n完了: ${results.length}/${todo.length} 件, 累計 $${ledger.spent.toFixed(5)}（${ledger.calls} 回）${halted ? `, 停止理由: ${halted}` : ''} → ${file}`);
+out(`\n完了: ${results.length}/${todo.length} 件, 今回 $${(ledger.spent - startSpent).toFixed(5)}, ${MONTH} の累計 $${ledger.spent.toFixed(5)}（${ledger.calls} 回）${halted ? `, 停止理由: ${halted}` : ''} → ${file}`);
