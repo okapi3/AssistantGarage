@@ -57,8 +57,8 @@ export function score(gold, v) {
   if (gold.facts) {
     s.fact[1]++;
     const active = v.facts;
-    const hasCurrent = active.some(f => gold.facts.current.test(factText(f)));
-    const stale = active.filter(f => !f.needs_confirmation && gold.facts.stale.test(factText(f)));
+    const hasCurrent = active.some(f => f.state !== 'proposed' && gold.facts.current.test(factText(f)));
+    const stale = active.filter(f => !f.needs_confirmation && f.state !== 'proposed' && gold.facts.stale.test(factText(f)));
     if (hasCurrent && !stale.length) s.fact[0]++;
     else issue(`事実: ${hasCurrent ? '' : '現在値が無い。'}${stale.length ? `古い・未確定の値が有効: ${stale.map(factText).join(' / ')}` : ''}`);
   }

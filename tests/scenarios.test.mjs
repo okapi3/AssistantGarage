@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readdirSync} from 'node:fs';
 import {aiFixture, analysis, ok, GROUP, USERS} from './helpers.mjs';
-import {scenarios} from './fixtures/scenarios.mjs';
+
+// tests/fixtures/scenarios*.mjs をすべて読む。機能ごとのシナリオは別ファイルに置き、個別に追加・削除できるようにする。
+const files = readdirSync(new URL('./fixtures/', import.meta.url)).filter(f => /^scenarios.*\.mjs$/.test(f)).sort();
+const scenarios = (await Promise.all(files.map(f => import(`./fixtures/${f}`)))).flatMap(m => m.scenarios);
 
 test('シナリオは 50 件以上・必要な分類を網羅', () => {
   assert.ok(scenarios.length >= 50, `${scenarios.length} 件`);

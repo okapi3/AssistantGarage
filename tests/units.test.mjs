@@ -88,7 +88,8 @@ test('検証: 未了承の依頼と、時期をぼかす発言を根拠にする
     {op: 'complete', target: 'T1', evidence: ['m2']}
   ]}), {...ctx, refs: said});
   assert.deepEqual(v.tasks.map(t => [t.title, t.commitment, t.needsConfirmation]),
-    [['未了承', false, true], ['曖昧', true, true], ['明確', true, false], [null, true, false]]);
+    [['曖昧', true, true], ['明確', true, false], [null, true, false]]);
+  assert.deepEqual(v.requests.map(r => [r.op, r.title, r.addressee, r.kind]), [['create', '未了承', 'P2', 'task']]);
 });
 
 test('検証: 対象不明の変更は要確認の事実に、指示文だけを根拠にする結果は捨てる', () => {
@@ -112,7 +113,7 @@ test('入力: 文脈から削り、それでも長ければ本文を切り詰め
   assert.ok(JSON.stringify(r.input).length <= 1200);
   assert.equal(r.input.context_messages.length, 0);
   assert.deepEqual([...r.refs.keys()], ['m1', 'm2']);
-  assert.deepEqual(r.refs.get('m1'), {mid: 'L10', sent: Date.UTC(2027, 0, 4, 1, 10), body: 'あ'.repeat(400)});
+  assert.deepEqual(r.refs.get('m1'), {mid: 'L10', sent: Date.UTC(2027, 0, 4, 1, 10), body: 'あ'.repeat(400), from: 'P2'});
   assert.ok(!JSON.stringify(r.input).includes('L10'));
   const full = buildRequest({now: 0, messages: [row(10, 10)], context: [row(1, 10)], summary: null, tasks: [], aliasOf});
   assert.deepEqual(full.input.context_messages.map(m => m.ref), ['c1']);
