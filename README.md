@@ -21,7 +21,7 @@ LINE のテストグループ 1 室でテキストを受信・保存する試作
 | `migrations/` | D1 のスキーマ（`0001` 基本、`0002` 停止・再開、`0003` AI 解析） |
 | `tests/` / `demo.mjs` / `local.mjs` | Node 内蔵 SQLite を使う接続なしのテスト（架空シナリオ 69 件を含む）とデモ |
 | `smoke.cjs` | ビルド済み Worker と一時 D1（Miniflare）を使う結合確認 |
-| `src/admin/` / `dashboard/` | v0.4 管理ダッシュボード（開発中、架空データのプレビューのみ）。`npm run dashboard:dev` でローカル表示、`npm run dashboard:preview` で本番に配信しない版を上げる。`dashboard/wrangler.toml` で `wrangler deploy` はしない |
+| `src/admin/` / `dashboard/` | v0.4 管理ダッシュボード（開発中、架空データのプレビューのみ）。`npm run dashboard:dev` でローカル表示、`npm run dashboard:preview` で本番に配信しない版を上げる。`dashboard/wrangler.toml` で `wrangler deploy` はしない。キャラクター素材は `dashboard/brand/`（[docs/design/v0.4-brand.md](docs/design/v0.4-brand.md)） |
 | `wrangler.toml` | Worker `assistant-garage-test` と D1 `asista-test` の設定 |
 
 ## 環境構築（別の Mac で clone して再現する）

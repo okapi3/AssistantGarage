@@ -20,9 +20,11 @@ export function relTime(ts, now) {
   if (m < 24 * 60 && dayOf(ts) === dayOf(now)) return `${Math.floor(m / 60)} 時間前`;
   return `${relDay(ts, now)} ${hm(ts)}`;
 }
+const hourOf = now => new Date(now + JST).getUTCHours();
+export const isLate = now => { const h = hourOf(now); return h < 5 || h >= 23; };
 export function greeting(now) {
-  const h = new Date(now + JST).getUTCHours();
-  return h < 4 ? '遅くまでおつかれさまです' : h < 10 ? 'おはようございます' : h < 18 ? 'こんにちは' : 'こんばんは';
+  const h = hourOf(now);
+  return isLate(now) ? '遅くまでお疲れさまです' : h < 11 ? 'おはようございます' : h < 18 ? 'こんにちは' : 'こんばんは';
 }
 
 // 期限の表示と緊急度（overdue / today / soon / later / none）
@@ -52,23 +54,29 @@ export function createModel(d, now) {
     return progressFor(me, t);
   };
 
+  // partner: 自分から見た相手（相手別の表示に使う。自分だけのタスク・決定事項は null）
+  const other = (conv, alias) => alias && alias !== me ? person(conv, alias) : null;
   const taskCard = t => {
     const due = dueOf(t, now), p = progress(t);
-    return {type: 'task', id: t.id, href: `#/task/${t.id}`, title: t.title, group: groupName(t.conversation_id),
+    return {type: 'task', id: t.id, href: `#/task/${t.id}`, title: t.title, group: groupName(t.conversation_id), groupId: t.conversation_id,
       who: t.assignee === me ? (t.requester && t.requester !== me ? `${person(t.conversation_id, t.requester)}から` : '自分のタスク')
         : `${person(t.conversation_id, t.assignee)}が担当`,
+      partner: other(t.conversation_id, t.assignee === me ? t.requester : t.assignee),
       due: due.label, dueLevel: due.level, progress: STAGE_LABEL[p] ?? p, progressKey: p,
       unsure: !!t.needs_confirmation};
   };
-  const requestCard = r => ({type: 'request', id: r.id, href: `#/request/${r.id}`, title: r.title, group: groupName(r.conversation_id),
+  const requestCard = r => ({type: 'request', id: r.id, href: `#/request/${r.id}`, title: r.title, group: groupName(r.conversation_id), groupId: r.conversation_id,
     who: r.addressee === me ? `${person(r.conversation_id, r.requester)}から` : `${person(r.conversation_id, r.addressee)}の返事待ち`,
+    partner: other(r.conversation_id, r.addressee === me ? r.requester : r.addressee),
     due: relTime(r.created, now), dueLevel: 'none', progress: r.addressee === me ? '返事をする' : '返事待ち',
     progressKey: r.addressee === me ? 'my_reply' : 'their_reply', unsure: !!r.needs_confirmation});
   const ballCard = b => ({type: 'ball', id: b.id, href: `#/conversation/${b.conversation_id}`, title: b.about, group: groupName(b.conversation_id),
-    who: '会話の流れから', due: relTime(b.created, now), dueLevel: 'none', progress: '返事をする', progressKey: 'my_reply', unsure: false});
+    groupId: b.conversation_id, who: '会話の流れから', partner: null, due: relTime(b.created, now), dueLevel: 'none', progress: '返事をする',
+    progressKey: 'my_reply', unsure: false});
   const factCard = f => ({type: 'fact', id: f.id, href: `#/conversation/${f.conversation_id}`, title: f.value ? `${f.label ?? f.text}：${f.value}` : f.text,
-    group: groupName(f.conversation_id), who: f.state === 'proposed' ? '提案の段階' : '決定', due: relTime(f.created, now),
-    dueLevel: 'none', progress: f.state === 'proposed' ? '未確定' : '決定', progressKey: f.state, unsure: f.state !== 'confirmed' || !!f.needs_confirmation});
+    group: groupName(f.conversation_id), groupId: f.conversation_id, who: f.state === 'proposed' ? '提案の段階' : '決定', partner: null,
+    due: relTime(f.created, now), dueLevel: 'none', progress: f.state === 'proposed' ? '未確定' : '決定', progressKey: f.state,
+    unsure: f.state !== 'confirmed' || !!f.needs_confirmation});
 
   const live = d.tasks.filter(isUnresolved);
   const mine = live.filter(t => t.assignee === me && t.status === 'open');
@@ -100,40 +108,77 @@ export function createModel(d, now) {
     return 'AI の確信度が低めです';
   }
 
-  function briefing() {
-    const urgent = overdue.length + dueToday.length + myReplies.length + aiBalls.length;
-    const lines = [];
-    if (!urgent) lines.push('今日急いで対応することはありません。');
-    else lines.push(`今日中に対応したいことが ${urgent} 件あります。`);
-    const first = overdue[0] ?? dueToday[0];
-    if (first && overdue.includes(first))
-      lines.push(`まずは期限を過ぎている「${first.title}」（${groupName(first.conversation_id)}）から片付けるのがおすすめです。`);
-    else if (first)
-      lines.push(`まずは${relDay(first.created, now)}の「${groupName(first.conversation_id)}」で引き受けた${first.title}から始めるのがおすすめです。`);
-    else if (myReplies[0])
-      lines.push(`まずは${person(myReplies[0].conversation_id, myReplies[0].requester)}への返事（${myReplies[0].title}）から始めるのがおすすめです。`);
-    const myReview = review.filter(t => t.requester === me).length;
-    if (myReview) lines.push(`確認をお願いされている件も ${myReview} 件あります。`);
-    else if (!urgent && theirReplies.length) lines.push(`相手からの返事を ${theirReplies.length} 件待っています。`);
-    return lines;
+  // 今日やること: 期限切れ → 今日まで → 自分の返事 → 確認をお願いされた件 → 期限の近い作業。上位 3 件を出す。
+  const myReview = review.filter(t => t.requester === me);
+  const soonWork = myWork.filter(t => t.due_date && t.due_date <= shift(today, 1));
+  const focus = [
+    ...overdue.map(t => ({...taskCard(t), why: '期限切れ'})),
+    ...dueToday.map(t => ({...taskCard(t), why: '今日まで', since: relDay(t.created, now)})),
+    ...myReplies.map(r => ({...requestCard(r), why: '返事をする'})),
+    ...aiBalls.map(b => ({...ballCard(b), why: '返事をする'})),
+    ...myReview.map(t => ({...taskCard(t), why: '確認する'})),
+    ...soonWork.map(t => ({...taskCard(t), why: '明日まで'}))
+  ];
+  const urgent = overdue.length + dueToday.length + myReplies.length + aiBalls.length;
+  const staleReply = myReplies.find(r => now - r.created > DAY);
+  const doneToday = d.tasks.filter(t => t.assignee === me && t.status === 'done' && !isUnresolved(t) && dayOf(t.updated) === today).length;
+
+  // アシさんの表情と案内文。テンプレートだけで作り、利用者を責めない。深夜は急がない仕事を朝に回す。
+  function assistant() {
+    const name = d.me.name, lines = [];
+    const first = focus[0];
+    const start = c => ({
+      期限切れ: `まずは期限を過ぎている「${c.title}」から一緒に片付けましょう。`,
+      今日まで: `まずは${c.since}の「${c.group}」で引き受けた${c.title}から始めるのがおすすめです。`,
+      確認する: `まずは${c.partner ?? '相手の方'}から届いた「${c.title}」の確認から始めましょう。`,
+      明日まで: `まずは明日が期限の「${c.title}」から始めるのがおすすめです。`
+    })[c.why] ?? `まずは${c.partner ?? '相手の方'}への返事（${c.title}）から始めるのがおすすめです。`;
+    if (isLate(now)) {
+      if (overdue.length) lines.push(hourOf(now) < 5 ? `昨日からの持ち越しが ${overdue.length} 件ありますが、急ぎでなければ朝に取り掛かりましょう。`
+        : `期限を過ぎているものが ${overdue.length} 件ありますが、急ぎでなければ明日の朝に取り掛かりましょう。`);
+      else if (urgent) lines.push(`今日対応したいことは ${urgent} 件ありますが、朝からで十分間に合います。`);
+      else lines.push('急ぎの用事はありません。');
+      lines.push('今夜はゆっくり休んでくださいね。');
+      return {mood: 'sleepy', greeting: `${name}さん、遅くまでお疲れさまです。`, lines};
+    }
+    const hello = `${greeting(now)}、${name}さん。`;
+    if (!focus.length) {
+      lines.push(doneToday ? `今日の分は全部おしまいです。${doneToday} 件片付きました。お疲れさまでした。` : '今日急いで対応することはありません。');
+      if (theirReplies.length) lines.push(`相手からの返事を ${theirReplies.length} 件待っています。届いたらここに出します。`);
+      lines.push('猫の手が必要なときは、いつでもどうぞ。');
+      return {mood: 'done', greeting: hello, lines};
+    }
+    if (urgent >= 6) {
+      lines.push(`今日対応したいことは ${urgent} 件と、少し多めです。全部を一度に抱えなくて大丈夫。まずは上の 3 件から進めましょう。`);
+      lines.push('猫の手でよければ、いくらでもお貸しします。');
+      return {mood: overdue.length ? 'concern' : 'normal', greeting: hello, lines};
+    }
+    lines.push(urgent ? `今日中に対応したいことが ${urgent} 件あります。` : `今日の締め切りはありません。確認をお願いされている件が ${myReview.length} 件あります。`);
+    if (staleReply && !overdue.length) {
+      lines.push(`${other(staleReply.conversation_id, staleReply.requester) ?? '相手の方'}への返事（${staleReply.title}）が昨日から止まっています。ひと言だけでも返しておくと安心です。`);
+      return {mood: 'concern', greeting: hello, lines};
+    }
+    lines.push(start(first));
+    return {mood: overdue.length ? 'concern' : hourOf(now) < 11 ? 'smile' : 'normal', greeting: hello, lines};
   }
 
-  const section = (id, title, items, hint) => ({id, title, hint, count: items.length, items});
+  const section = (id, title, items, {hint, collapsed = false} = {}) => ({id, title, hint, collapsed, count: items.length, items});
 
   return {
     home() {
-      return {greeting: `${greeting(now)}、${d.me.name}さん。`, date: `${md(today)}`, briefing: briefing(),
-        note: '解析結果をもとに自動で作成しています（追加の AI 呼び出しはありません）。',
+      const a = assistant();
+      return {mood: a.mood, greeting: a.greeting, message: a.lines, date: md(today), late: isLate(now),
         counts: {overdue: overdue.length, today: dueToday.length, myReply: myReplies.length + aiBalls.length, review: review.length, unsure: unsure.length},
+        focus: focus.slice(0, 3), focusTotal: focus.length,
         sections: [
-          section('overdue', '期限を過ぎている事項', overdue.map(taskCard), '早めに対応するか、期限を相談しましょう'),
+          section('overdue', '期限を過ぎている事項', overdue.map(taskCard), {hint: '先方に一言入れておくだけでも安心です'}),
           section('today', '今日の優先事項', dueToday.map(taskCard)),
           section('my-reply', '自分の返信待ち', [...myReplies.map(requestCard), ...aiBalls.map(ballCard)]),
           section('my-work', '自分の作業タスク', myWork.map(taskCard)),
-          section('their-reply', '相手からの返信待ち', theirReplies.map(requestCard)),
-          section('review', '確認待ち', review.map(taskCard)),
-          section('unsure', 'AI が判断に迷っている事項', unsure.map(u => ({...u.card, reason: u.reason}))),
-          section('decisions', '最近の決定事項', decisions.map(factCard))
+          section('their-reply', '相手からの返信待ち', theirReplies.map(requestCard), {collapsed: true}),
+          section('review', '確認待ち', review.map(taskCard), {collapsed: true}),
+          section('unsure', 'AI が判断に迷っている事項', unsure.map(u => ({...u.card, reason: u.reason})), {collapsed: true}),
+          section('decisions', '最近の決定事項', decisions.map(factCard), {collapsed: true})
         ]};
     },
     tasks(view = 'mine') {
@@ -209,7 +254,9 @@ export function createModel(d, now) {
         groups: d.groups.map(g => ({id: g.id, name: g.name, saving: g.saving, ai: g.ai,
           lastAnalyzed: g.lastAnalyzed ? relTime(g.lastAnalyzed, now) : '未解析', pending: g.pending,
           error: g.error && {label: ERRORS[g.error.code] ?? 'エラー', at: relTime(g.error.at, now), retried: !!g.error.retried}})),
-        retentionDays: d.retentionDays
+        retentionDays: d.retentionDays,
+        about: ['ホームの案内文とアシさんの表情は、解析結果からテンプレートで作っています（追加の AI 呼び出しはありません）。',
+          '表示は閲覧専用です。誤判定の訂正と設定の変更は次の版で追加します。']
       };
     }
   };

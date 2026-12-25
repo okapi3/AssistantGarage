@@ -135,3 +135,30 @@ export function demoData(now) {
   return {demo: true, me: {name: 'おかぴ', alias: 'P1'}, groups, people, tasks, requests, balls, facts, summaries, messages, evidence,
     taskRevisions, usage, budget: {monthly: 3, daily: 0.2}, aiGlobal: true, retentionDays: 7};
 }
+
+// デザイン確認用の場面（朝・深夜・すべて完了）。表示時刻と架空データを場面に合わせて作る。
+export const SCENES = ['day', 'morning', 'night', 'done'];
+export function demoScene(now, scene) {
+  const today = Math.floor((now + JST) / DAY) * DAY - JST;
+  if (scene === 'day') {
+    const t = today + 10 * 3600000;
+    return {now: t, data: demoData(t)};
+  }
+  if (scene === 'morning') {
+    const t = today + 8.5 * 3600000, d = demoData(t);
+    d.tasks.find(x => x.id === 2).due_date = new Date(today + DAY + JST).toISOString().slice(0, 10);
+    return {now: t, data: d};
+  }
+  if (scene === 'night') {
+    const t = today + 40 * 60000;
+    return {now: t, data: demoData(t - 41 * 60000)};
+  }
+  if (scene === 'done') {
+    const t = today + 17.5 * 3600000, d = demoData(t);
+    for (const x of d.tasks) if ([1, 2, 3].includes(x.id)) Object.assign(x, {status: 'done', stage: 'completed', updated: t - 90 * 60000});
+    for (const r of d.requests) if (r.addressee === 'P1') r.status = 'answered';
+    for (const b of d.balls) b.status = 'resolved';
+    return {now: t, data: d};
+  }
+  return {now, data: demoData(now)};
+}
