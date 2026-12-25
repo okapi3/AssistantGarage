@@ -1,6 +1,6 @@
-# AssistantGarage v0.3.1 ｜ アシさん（Asista）
+# AssistantGarage v0.3.2 ｜ アシさん（Asista）
 
-LINE のテストグループ 1 室でテキストを受信・保存する試作。v0.1.1 で保存の一時停止・再開、v0.2.0 で AI 会話解析の基盤（要約・タスク・ボール・事実の抽出）、v0.3.0 で解析結果のモデル（事実の版管理、依頼とタスクの分離、条件付きの約束）を追加し、v0.3.1 で実 API 検証で見つかったタスクの重複と完了扱いの不具合を直しました。AI 解析は既定で無効で、有効化には別途承認が必要です。自動返信・通知・Bot の発言・TaskGarage 同期・閲覧画面は未実装です。
+LINE のテストグループ 1 室でテキストを受信・保存する試作。v0.1.1 で保存の一時停止・再開、v0.2.0 で AI 会話解析の基盤（要約・タスク・ボール・事実の抽出）、v0.3.0 で解析結果のモデル（事実の版管理、依頼とタスクの分離、条件付きの約束）を追加し、v0.3.1 で実 API 検証で見つかったタスクの重複と完了扱いの不具合を直し、v0.3.2 で緊急停止を強化してテストグループ限定で AI 解析を有効にしました。AI 解析はグループごとに既定で無効で、管理者の `/asista ai on` で有効になります。自動返信・通知・Bot の発言・TaskGarage 同期・閲覧画面は未実装です。
 
 - 開発方針と禁止事項: [AGENTS.md](AGENTS.md)
 - 現在の進捗と次の作業: [docs/HANDOFF.md](docs/HANDOFF.md)
@@ -53,8 +53,8 @@ npx wrangler whoami    # 接続先が okapi3@mac.com のアカウントである
 | 項目 | 値 |
 | --- | --- |
 | Cloudflare アカウント | okapi3@mac.com の個人アカウント |
-| D1 | `asista-test`（APAC、マイグレーション `0001.sql`〜`0003.sql` 適用済み） |
-| Worker | `assistant-garage-test`（cron `*/5 * * * *`、AI 解析は `AI_ENABLED="false"`） |
+| D1 | `asista-test`（APAC、マイグレーション `0001.sql`〜`0006.sql` 適用済み） |
+| Worker | `assistant-garage-test`（cron `*/5 * * * *`、2026-12-26 からテストグループ限定で `AI_ENABLED="true"`。グループごとの有効化は管理者の `/asista ai on`） |
 | Webhook URL | `https://assistant-garage-test.okapi-community.workers.dev/line/webhook` |
 
 コードを変えたら `npm run check` が通ることを確認してから `npx wrangler deploy` します。マイグレーションを追加したら `npx wrangler d1 migrations apply asista-test --remote` を先に実行します。
@@ -104,7 +104,7 @@ npx wrangler secret list                 # ADMIN_USER_IDS が表示されれば�
 | --- | --- | --- |
 | `/asista stop` | 参加者全員 | 保存を一時停止。停止中の発言は保存しない |
 | `/asista start` | `ADMIN_USER_IDS` に登録された管理者のみ | 保存を再開。管理者以外が送っても何も起きない |
-| `/asista ai off` | 参加者全員 | このグループの AI 解析を止める。未解析の発言も外部 AI に送らない |
+| `/asista ai off` | 参加者全員 | このグループの AI 解析を止める（緊急停止）。未解析の発言・再試行待ちの解析も外部 AI に送らず、解析中の結果は保存しない。再開しても停止前後の発言はさかのぼらない |
 | `/asista ai on` | 管理者のみ | このグループの AI 解析を有効にする。以降の発言だけが対象（過去分はさかのぼらない） |
 | Bot を退出させる | — | 恒久停止。再開もペアリングのやり直しもできない |
 
@@ -112,15 +112,15 @@ npx wrangler secret list                 # ADMIN_USER_IDS が表示されれば�
 - 停止中でも、過去の発言の送信取消は反映されます（本文と送信者 ID を消す）。
 - 判定は届いた順ではなく LINE の発言時刻で行います。停止が遅れて届いた場合は、その停止期間に先に保存された発言を取り除きます。同時刻の停止と再開は停止を優先します。
 
-## AI 会話解析（v0.2.0、既定で無効）
+## AI 会話解析（v0.2.0、グループごとに既定で無効）
 
 5 分ごとの Cron が、AI が有効なグループの未解析発言を調べ、「最後の発言から 5 分静か」「30 件たまった」「最初の未解析発言から 30 分」のいずれかで 1 回解析します。結果（要約、タスク、ボール、日程などの事実）は根拠の発言とともに D1 に保存し、LINE には何も送りません。
 
 外部 AI を呼ぶのは次のすべてを満たすときだけです。
 
-1. `wrangler.toml` の `AI_ENABLED` が `"true"`（既定は `"false"`）
+1. `wrangler.toml` の `AI_ENABLED` が `"true"`（テスト環境では 2026-12-26 から `"true"`）
 2. D1 の `ai_settings` の `enabled` が `'1'`（既定は `'0'`）
-3. グループの `conversations.ai_enabled` が 1（既定は 0。管理者の `/asista ai on` で有効）
+3. グループの `conversations.ai_enabled` が 1（新しいグループも既定は 0。管理者の `/asista ai on` で有効）
 4. 秘密値 `OPENAI_API_KEY` と `ID_HASH_KEY` が登録済み、かつ今月・今日の予算に残りがある
 
 ### 解析結果のモデル（v0.3.0）
@@ -159,7 +159,7 @@ npx wrangler d1 execute asista-test --remote --command "SELECT status, count(*) 
 npx wrangler d1 execute asista-test --remote --command "SELECT status, error_code, count(*) AS n FROM analysis_jobs GROUP BY status, error_code"
 ```
 
-全体を止めるときは `wrangler.toml` の `AI_ENABLED` を `"false"` にして deploy するか、`UPDATE ai_settings SET value='0' WHERE key='enabled'` を実行します。
+全体を止めるときは `npx wrangler d1 execute asista-test --remote --command "UPDATE ai_settings SET value='0' WHERE key='enabled'"` を実行します（すぐ効き、再試行待ちの解析も次の Cron で取り消す）。恒久的に止めるときは `wrangler.toml` の `AI_ENABLED` を `"false"` にして deploy します。
 
 ### 保持期間
 

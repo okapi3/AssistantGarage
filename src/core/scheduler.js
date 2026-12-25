@@ -6,6 +6,7 @@ import {restoreFacts} from './facts.js';
 import {buildRequest} from './prompt.js';
 import {validateAnalysis} from './validate.js';
 import {commitRequests, deriveBalls} from './requests.js';
+import {UNRESOLVED_TASK} from './views.js';
 
 const MIN = 60000;
 export const RULES = {quietMs: 5 * MIN, maxPending: 30, maxWaitMs: 30 * MIN};
@@ -28,6 +29,11 @@ export async function runAnalysis(env, now, deps = {}) {
   await db.prepare(`UPDATE memory SET job=0 WHERE job IS NULL AND (?=0 OR gid NOT IN (
       SELECT external_key FROM conversations WHERE channel='line' AND ai_enabled=1 AND mode!='paused')
       OR gid IN (SELECT gid FROM room WHERE stopped IS NOT NULL))`).bind(on ? 1 : 0).run();
+  // 解析してはいけない会話の再試行待ちジョブは取り消し、その発言も後から送らない（再開しても実行しない）。
+  const stale = `status='retry' AND (?=0 OR conversation_id NOT IN (SELECT c.id FROM conversations c WHERE ${eligible}))`;
+  await db.batch([
+    db.prepare(`UPDATE memory SET job=0 WHERE job IN (SELECT id FROM analysis_jobs WHERE ${stale})`).bind(on ? 1 : 0, now),
+    db.prepare(`UPDATE analysis_jobs SET status='failed',error_code='stopped',finished=? WHERE ${stale}`).bind(now, on ? 1 : 0, now)]);
   if (!on) return {skipped: 'disabled'};
   const provider = deps.provider ?? createProvider(env);
   if (!provider) return {skipped: 'no_provider'};
@@ -98,7 +104,7 @@ async function analyze(ctx, target) {
     const {results: requests} = await q(`SELECT key,title,requester,addressee,kind,status FROM requests
       WHERE conversation_id=? AND status IN ('received','awaiting_reply') ORDER BY updated DESC LIMIT 30`, conversation).all();
     const {results: tasks} = await q(`SELECT key,title,assignee,requester,due_date,due_text,stage FROM tasks
-      WHERE conversation_id=? AND (status='open' OR (status='done' AND stage IN ('work_done','awaiting_review')))
+      WHERE conversation_id=? AND ${UNRESOLVED_TASK}
       ORDER BY updated DESC LIMIT 30`, conversation).all();
     const {results: facts} = await q(`SELECT s.key,s.kind,s.label,
         (SELECT coalesce(value,text) FROM facts f WHERE f.subject_id=s.id AND f.status='active' AND f.state='confirmed' ORDER BY f.id DESC LIMIT 1) AS current,
@@ -142,6 +148,15 @@ async function analyze(ctx, target) {
         job, conversation, provider.name, String(res.model || model).slice(0, 60), u?.input ?? 0, u?.cachedInput ?? 0,
         u?.cacheWrite ?? 0, u?.output ?? 0, u?.reasoning ?? 0, actual, u ? 0 : 1, res.status, now),
       ...budget.settle(db, taken, estimate, actual)];
+
+    // 解析中に停止されたら、費用だけ精算して結果は保存しない。対象の発言も後から送らない。
+    const still = await q(`SELECT 1 FROM conversations c WHERE c.id=? AND ${eligible}
+      AND EXISTS (SELECT 1 FROM ai_settings WHERE key='enabled' AND value='1')`, conversation, now).first();
+    if (!still) {
+      await db.batch([...accounting, q(`UPDATE memory SET job=0 WHERE gid=? AND job=?`, target.gid, job),
+        q(`UPDATE analysis_jobs SET status='failed',error_code='stopped',finished=? WHERE id=?`, now, job), unlock]);
+      return {conversation, job, status: 'stopped'};
+    }
 
     if (res.status === 'ok') {
       const v = validateAnalysis(res.data, {
@@ -304,7 +319,8 @@ function commitTasks({db, now}, {conversation}, job, v, refs, openTasks, lastKey
       continue;
     }
     // 確信の低い変更・完了・取消は反映せず、要確認として記録だけ残す。
-    const diff = t.op === 'update' ? {title: t.title, assignee: t.assignee, requester: t.requester, due: t.dueDate ?? t.dueText} : {};
+    const diff = t.op === 'update' ? {title: t.title, assignee: t.assignee, requester: t.requester, due: t.dueDate ?? t.dueText,
+      event: t.event === 'none' ? undefined : t.event} : {};
     if (t.needsConfirmation) out.push(
       q(`UPDATE tasks SET needs_confirmation=1,updated=? WHERE conversation_id=? AND key=? AND status='open'`, now, conversation, t.target),
       revision(t.target, t.op, {...diff, proposed: true}));

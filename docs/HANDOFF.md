@@ -14,7 +14,12 @@
   - 既存データの保護は移行ごとのテスト（`tests/migration-0004〜0006.test.mjs`）と、本番スキーマ（`--no-data`）への架空データでの適用で確認。
 - 承認ルールを [PR #6](https://github.com/okapi3/AssistantGarage/pull/6) で AGENTS.md に反映（都度承認不要の範囲と、明示的な承認が必要な事項）。実 API 検証の予算は月額合計 $1（`eval/run.mjs` が月ごとに集計）。
 - 2026-12-26 未明、v0.3.0 を架空データで実 API 検証し、見つかったタスクの重複・完了扱いの不具合を修正（ブランチ `fix/v030-real-api`）。ホールドアウトは 19 → 24 / 25 件（修正後の実行は結果を見たあとなので参考値）、開発用は 63 → 65 / 68 件。記録済みの出力を通し直す比較でも悪化なし。結果は [docs/eval/2026-12-25-v0.3.0-real-api.md](eval/2026-12-25-v0.3.0-real-api.md)。
-- `npm run check`（テスト 147 件、デモ、Wrangler ビルド、Miniflare D1 での結合確認）が通る。
+- 2026-12-26、テストグループ限定の AI 解析の有効化が承認された（対象 `assistant-garage-test` の `asista-test` の 1 室、有効化後の新着だけをマスキング・仮名化して送信）。有効化前の確認で次を直した（v0.3.2、[docs/design/v0.4-dashboard.md](design/v0.4-dashboard.md) は次期の設計提案）:
+  - タスクの重複判定が担当者・依頼者の一致だけで、同じ二人の別の依頼がタスクにならなかった → 根拠の発言の重なりで判定（req-15・15b・15c）
+  - 差し戻しが履歴に残らなかった → 変更履歴に出来事を記録。未解決（未完了・作業済み・確認待ち）の条件を `views.js` の `UNRESOLVED_TASK` / `isUnresolved` にまとめた（req-18・18b）
+  - テストが実行時刻に依存していた → `tests/helpers.mjs` の `fixClock` で Date を固定。JST の 0 時をまたぐ予算・日付は固定時刻で検証（budget-02b、date-01b）
+  - 停止後も再試行待ちのジョブが再開時に動き、解析中に停止しても結果が保存された → 停止コマンド・定期実行・保存直前の 3 か所で取り消す（stop-01〜04）
+- `npm run check`（テスト 160 件、デモ、Wrangler ビルド、Miniflare D1 での結合確認）が通る。
 - Cloudflare テスト環境は okapi3@mac.com の個人アカウント。
 
 | 項目 | 値 |
@@ -70,15 +75,20 @@ LINE 側（MUSE 担当、設定済み）:
 
 ## 次の作業
 
-1. （明示的な承認が必要）テストグループでの AI 有効化: `AI_ENABLED="true"` で deploy、`ai_settings.enabled='1'`、管理者が `/asista ai on`。
-2. 残る精度の課題（詳細は [docs/eval/2026-12-25-v0.3.0-real-api.md](eval/2026-12-25-v0.3.0-real-api.md)）:
+1. okapi: テストグループで管理者として `/asista ai on` を送る（送った時刻より後の発言だけが解析対象）。5〜30 分後に下の確認用 SQL で結果を見る。止めるときは `/asista ai off`（誰でも可）。
+2. 有効化後の確認（エージェントが行う場合も本文は出力しない）:
+   - `SELECT status, error_code, count(*) FROM analysis_jobs GROUP BY 1, 2`
+   - `SELECT period, limit_usd, spent_usd, reserved_usd FROM ai_budget ORDER BY period DESC LIMIT 4`
+   - `SELECT count(*) FROM tasks` などの件数のみ
+3. v0.4.0 管理ダッシュボード: 設計提案 [docs/design/v0.4-dashboard.md](design/v0.4-dashboard.md) の「決めてほしいこと」（認証方式・URL・閲覧のみで出すか）を決めてから実装する。
+4. 残る精度の課題（詳細は [docs/eval/2026-12-25-v0.3.0-real-api.md](eval/2026-12-25-v0.3.0-real-api.md)）:
    - 1 つの依頼を複数タスクに分ける（h-pol-02）、その場で済んだ変更をタスクにする（h-fact-01）
    - 名前での指名（「B さん、C さん」）は仮名と結び付けられない（group-01）
    - 「来週」など日付が一意に決まらない期限で、了承済みでも要確認になることがある
-3. 設計のみの候補: Project モデル、会議・音声文字起こしの取り込み（[docs/design/v0.3-roadmap.md](design/v0.3-roadmap.md)）。
-4. v0.3.0 の確認が済んだら `backups/` のエクスポート（0002 前・0003 前・0004 前）を削除する。
-5. 切り戻すときは、該当機能のコミットを `git revert` し、移行ファイルは残して（`git checkout <revert 前> -- migrations/000N.sql`）デプロイする。移行は追加のみなので旧コードはそのまま動く。ただし事実の版管理を戻すと、置き換え済み（superseded）の古い事実も有効な事実として読まれる。
-6. 実 API 検証を再実行するときは、`eval/.local/token.js`（Git 管理外）を作り直し、`npx wrangler versions upload -c eval/wrangler.toml` で検証用の版を上げる。1 回の上限は `--max-usd`。終わったら main を再デプロイして最新版を本番に揃え、トークンを消す。
+5. 設計のみの候補: Project モデル、会議・音声文字起こしの取り込み（[docs/design/v0.3-roadmap.md](design/v0.3-roadmap.md)）。
+6. v0.3 系の確認が済んだら `backups/` のエクスポート（0002 前・0003 前・0004 前）を削除する。
+7. 切り戻すときは、該当機能のコミットを `git revert` し、移行ファイルは残して（`git checkout <revert 前> -- migrations/000N.sql`）デプロイする。移行は追加のみなので旧コードはそのまま動く。ただし事実の版管理を戻すと、置き換え済み（superseded）の古い事実も有効な事実として読まれる。
+8. 実 API 検証を再実行するときは、`eval/.local/token.js`（Git 管理外）を作り直し、`npx wrangler versions upload -c eval/wrangler.toml` で検証用の版を上げる。1 回の上限は `--max-usd`。終わったら main を再デプロイして最新版を本番に揃え、トークンを消す。
 
 ## 残作業・既知の課題
 
@@ -91,5 +101,6 @@ LINE 側（MUSE 担当、設定済み）:
 - 評価は開発用（`eval/cases.mjs`、68 件）とホールドアウト（`eval/holdout.mjs`、25 件、正解ラベルはコミット `0201754` で実行前に固定）に分けている。ホールドアウトは結果を見て書き換えない。指標は `eval/metrics.mjs`。
 - 解析結果の閲覧画面は無い（D1 を直接確認）。自動返信・通知・TaskGarage 同期は対象外。
 - 再開より後の発言が再開コマンドより先に届くと保存されない（安全側の仕様。README に記載）。
+- テストグループの会話は実際の会話なので、解析結果（D1）の中身をテスト・ログ・Git・報告・外部 AI の評価に使わない。確認は件数と状態だけで行う。
 - 実案件投入前に必要なもの: 権限分離、参加者変更時の再同意、削除と障害の監視、実機検証。
 - テスト終了時は Webhook、Worker、D1 を片付ける。

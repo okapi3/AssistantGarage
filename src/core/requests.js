@@ -50,12 +50,15 @@ export function commitRequests({db, now}, {conversation}, job, v, refs, openRequ
       const kind = openRequests.find(x => x.key === r.target)?.kind;
       if (!linked && kind === 'task') {
         const key = 'T' + ++nt;
-        // 同じ担当者・依頼者の未完了タスクが既にあれば、それが依頼に当たるとみなして作らない（重複を避ける）。
+        // 依頼に結び付いたタスク、または依頼と根拠の発言が重なる同じ担当者の未完了タスクがあれば作らない（重複を避ける）。
+        // 担当者・依頼者の一致だけでは判定しない（同じ二人の間の別の依頼はタスクにする）。
         out.push(q(`INSERT INTO tasks(conversation_id,job_id,key,title,assignee,requester,due_certainty,commitment,confidence,
             needs_confirmation,stage,request_id,created,updated)
           SELECT conversation_id,?,?,title,addressee,requester,'unknown',1,?,0,'accepted',id,?,? FROM requests r WHERE conversation_id=? AND key=?
-          AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.conversation_id=r.conversation_id AND t.status='open'
-            AND t.assignee=r.addressee AND coalesce(t.requester,'')=coalesce(r.requester,''))`,
+          AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.request_id=r.id)
+          AND NOT EXISTS (SELECT 1 FROM tasks t JOIN evidence te ON te.item_type='task' AND te.item_id=t.id
+            JOIN evidence re ON re.item_type='request' AND re.item_id=r.id AND re.mid=te.mid
+            WHERE t.conversation_id=r.conversation_id AND t.status='open' AND t.assignee=r.addressee)`,
           job, key, r.confidence, now, now, conversation, r.target),
         q(`INSERT INTO task_revisions(task_id,job_id,op,diff,created) SELECT id,?,'create',?,? FROM tasks WHERE conversation_id=? AND key=?`,
           job, JSON.stringify({request: r.target}), now, conversation, key),

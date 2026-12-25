@@ -45,16 +45,22 @@ export async function statements(env, e, now) {
   // 再配信で古い切り替えが後から届いても巻き戻らないよう、発言時刻が新しいときだけ反映する。
   const ai = on => q(`UPDATE conversations SET ai_enabled=?,ai_changed=? WHERE channel='line' AND external_key=?
     AND (ai_changed<? OR (ai_changed=? AND ?=0))`,on,t,g,t,t,on);
+  // 停止したら再試行待ちの解析ジョブを取り消し、その発言も後から送らない。
+  const cancel = () => [
+    q(`UPDATE memory SET job=0 WHERE gid=? AND job IN (SELECT id FROM analysis_jobs
+       WHERE status='retry' AND conversation_id=${conversation})`,g,g),
+    q(`UPDATE analysis_jobs SET status='failed',error_code='stopped',finished=?
+       WHERE status='retry' AND conversation_id=${conversation}`,now,g)];
   if(m.text.startsWith('/asista ')) {
     // 遅れて届いた停止は、その停止期間に先に保存された発言を取り除く。
     if(m.text === '/asista stop') return [control('stop'), q(
       `DELETE FROM memory WHERE gid=? AND withdrawn=0 AND sent>=?
        AND EXISTS (SELECT 1 FROM control WHERE gid=? AND mid=? AND action='stop')
        AND NOT EXISTS (SELECT 1 FROM control WHERE gid=? AND action='start'
-         AND at>? AND at<=memory.sent)`,g,t,g,m.id,g,t)];
+         AND at>? AND at<=memory.sent)`,g,t,g,m.id,g,t), ...cancel()];
     if(m.text === '/asista start')
       return await isAdmin(env,g,source.userId) ? [control('start')] : [];
-    if(m.text === '/asista ai off') return [ai(0)];
+    if(m.text === '/asista ai off') return [ai(0), ...cancel()];
     if(m.text === '/asista ai on')
       return await isAdmin(env,g,source.userId) ? [ai(1)] : [];
     if(/^[a-f0-9]{32}$/.test(env.PAIR_CODE || '') && m.text === '/asista '+env.PAIR_CODE && now-t<300000)
