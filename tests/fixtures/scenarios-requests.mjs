@@ -156,19 +156,22 @@ export const scenarios = [
       {msgs: [[200, A, 'チラシはなしで大丈夫になりました'], [199, B, '承知しました']],
         ai: {tasks: [{op: 'cancel', target: 'T1', commitment: false}]}}],
     check: f => assert.deepEqual(rows(f, 'SELECT status,stage,needs_confirmation FROM tasks'), [{status: 'cancelled', stage: 'cancelled', needs_confirmation: 0}])},
-  {id: 'req-17', tag: 'タスク段階', title: '「送りました。ご確認ください」は完了扱いで、依頼者に返答のボールを導く',
+  {id: 'req-17', tag: 'タスク段階', title: '「送りました。ご確認ください」は完了扱いで、依頼者に返答のボールを導く（担当は書き換えない）',
     phases: [
       {msgs: [[300, A, 'ロゴデータ送ってもらえますか'], [299, B, '了解です']], runAgo: 290,
         ai: {tasks: [{title: 'ロゴデータの送付', assignee: 'P2', requester: 'P1'}]}},
       {msgs: [[200, B, 'ロゴデータ送りました！ご確認ください']], runAgo: 190,
-        ai: {tasks: [{op: 'update', target: 'T1', event: 'request_review'}], balls: [{holder: 'P1', kind: 'work', about: '確認'}]}},
+        ai: {tasks: [{op: 'update', target: 'T1', event: 'work_done'},
+          {op: 'update', target: 'T1', event: 'request_review', title: 'ロゴデータを確認してもらう', assignee: 'P1', requester: 'P2', commitment: false}],
+          balls: [{holder: 'P1', kind: 'work', about: '確認'}]}},
       {msgs: [[100, A, '届きました、ありがとうございます']],
         respond: req => {
           assert.deepEqual(req.input.open_tasks.map(t => [t.key, t.stage]), [['T1', 'awaiting_review']]);
           return ok(analysis({tasks: [{op: 'update', target: 'T1', event: 'approve'}]}));
         }}],
     check: f => {
-      assert.deepEqual(rows(f, 'SELECT status,stage FROM tasks'), [{status: 'done', stage: 'completed'}]);
+      assert.deepEqual(rows(f, 'SELECT title,assignee,requester,status,stage FROM tasks'),
+        [{title: 'ロゴデータの送付', assignee: 'P2', requester: 'P1', status: 'done', stage: 'completed'}]);
       assert.deepEqual(f.all(`SELECT holder,kind,status FROM balls WHERE origin='derived'`).map(r => [r.holder, r.kind, r.status]),
         [['P1', 'reply', 'superseded']]);
     }}

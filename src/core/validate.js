@@ -81,6 +81,8 @@ export function validateAnalysis(out, ctx) {
     task.request = (ctx.openRequests ?? []).some(r => r.key === t.request) ? t.request : null;
     // 引き受けの有無（commitment）は作成のときだけの判断。変更・完了・取消では要確認の理由にしない。
     if (op !== 'create' && t.commitment === false) task.needsConfirmation = unsure || dueUnclear;
+    // 作業完了・確認依頼・承認は段階だけを動かす。担当・依頼者・タスク名は書き換えない（確認する人を担当にしない）。
+    if (op === 'update' && ['work_done', 'request_review', 'approve'].includes(task.event)) Object.assign(task, {title: null, assignee: null, requester: null});
     // 相手がまだ応じていない依頼はタスクにせず、返答待ちの依頼として扱う。
     // 依頼のあとに相手が発言していれば（「できたら」「多分」など）返答済みなので、要確認のタスクとして残す。
     if (op === 'create' && !task.commitment && !task.request && !replied(refs, task)) { result.requests.push(requestOf(task, unsure)); continue; }
