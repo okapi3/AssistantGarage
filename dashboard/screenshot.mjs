@@ -6,13 +6,23 @@ import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
-const [base = 'http://127.0.0.1:8788/admin/', out = 'docs/design/screenshots/v0.4'] = process.argv.slice(2);
+const [base = 'http://127.0.0.1:8788/admin/', out = 'docs/design/screenshots/v0.4-brand'] = process.argv.slice(2);
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const DESKTOP = {width: 1280, height: 860, mobile: false, deviceScaleFactor: 1};
+// [ファイル名, パス（?scene と #/画面）, テーマ, ページ全体を撮るか, 画面サイズ, localStorage]
+// 撮影の時刻で表示が変わらないよう、場面を指定して撮る（day = 朝 10 時）
+const screens = [
+  ['home', '?scene=day#/'], ['home-morning', '?scene=morning#/'], ['home-night', '?scene=night#/'], ['home-done', '?scene=done#/'],
+  ['task-detail', '?scene=day#/task/2'], ['conversation', '?scene=day#/conversation/2'], ['confirm', '?scene=day#/confirm'],
+  ['settings', '?scene=day#/settings'], ['login', '?scene=day#/welcome']
+];
 const shots = [
-  ['01-home', '#/', 'light', true], ['02-home-dark', '#/', 'dark', false], ['03-task-detail', '#/task/2', 'light', true],
-  ['04-tasks', '#/tasks?view=mine', 'light', false], ['05-conversations', '#/conversations', 'light', false],
-  ['06-conversation-detail', '#/conversation/2', 'light', true], ['07-confirm', '#/confirm', 'light', true],
-  ['08-settings', '#/settings', 'light', true], ['09-desktop-home', '#/', 'light', false, {width: 1280, height: 860, mobile: false, deviceScaleFactor: 1}]
+  ...screens.flatMap(([name, path]) => [[`${name}-light`, path, 'light', true], [`${name}-dark`, path, 'dark', true]]),
+  ['home-person-light', '?scene=day#/', 'light', true, null, {'asista-home-mode': 'person'}],
+  ['home-filter-light', '?scene=day#/', 'light', false, null, null, 'document.querySelector(".stat.accent").click()'],
+  ['empty-light', '?scene=done#/list/p:example', 'light', false], ['empty-dark', '?scene=done#/list/p:example', 'dark', false],
+  ['loading-light', '?scene=day#/', 'light', false, null, null, null, true], ['loading-dark', '?scene=day#/', 'dark', false, null, null, null, true],
+  ['desktop-home-light', '?scene=day#/', 'light', false, DESKTOP], ['desktop-home-dark', '?scene=day#/', 'dark', false, DESKTOP]
 ];
 
 const profile = mkdtempSync(join(tmpdir(), 'asista-shot-'));
@@ -38,20 +48,27 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 try {
   mkdirSync(out, {recursive: true});
   await cdp('Page.enable');
-  for (const [name, hash, theme, full, device] of shots) {
+  for (const [name, hash, theme, full, device, storage, action, noScript] of shots) {
     const dev = device ?? {width: 390, height: 844, mobile: true, deviceScaleFactor: 2};
     await cdp('Emulation.setDeviceMetricsOverride', dev);
-    await cdp('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: theme}]});
+    await cdp('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: theme}, {name: 'prefers-reduced-motion', value: 'reduce'}]});
+    await cdp('Page.navigate', {url: `${base}?prep=1`});
+    await sleep(300);
+    await cdp('Runtime.evaluate', {expression: `localStorage.clear(); ${Object.entries(storage ?? {}).map(([k, v]) => `localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join('')}`});
+    // 読み込み中の表示は、スクリプトを止めて HTML に書いた初期表示を撮る
+    await cdp('Emulation.setScriptExecutionDisabled', {value: !!noScript});
     await cdp('Page.navigate', {url: base + hash});
     await sleep(900);
+    await cdp('Emulation.setScriptExecutionDisabled', {value: false});
+    if (action) { await cdp('Runtime.evaluate', {expression: action}); await sleep(300); }
     if (full) {
       const {result} = await cdp('Runtime.evaluate', {expression: 'document.documentElement.scrollHeight', returnByValue: true});
       await cdp('Emulation.setDeviceMetricsOverride', {...dev, height: Math.min(Math.max(result.value, dev.height), 4000)});
       await sleep(300);
     }
-    const {data} = await cdp('Page.captureScreenshot', {format: 'png'});
-    writeFileSync(join(out, `${name}.png`), Buffer.from(data, 'base64'));
-    console.log(`${name}.png`);
+    const {data} = await cdp('Page.captureScreenshot', {format: 'webp', quality: 90});
+    writeFileSync(join(out, `${name}.webp`), Buffer.from(data, 'base64'));
+    console.log(`${name}.webp`);
   }
 } finally {
   ws.close();

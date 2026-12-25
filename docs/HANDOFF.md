@@ -20,8 +20,9 @@
   - テストが実行時刻に依存していた → `tests/helpers.mjs` の `fixClock` で Date を固定。JST の 0 時をまたぐ予算・日付は固定時刻で検証（budget-02b、date-01b）
   - 停止後も再試行待ちのジョブが再開時に動き、解析中に停止しても結果が保存された → 停止コマンド・定期実行・保存直前の 3 か所で取り消す（stop-01〜04）
 - 2026-12-26、v0.4.0 管理ダッシュボードの開発が承認された（Access のメールのワンタイムコード、本人だけ、`/admin`、閲覧のみ、スマートフォン優先）。**架空データだけのフロントエンドとプレビューまで完了し、デザイン確認待ち。** 本番の Worker は変更していない（`/admin` は 404 のまま）。詳細は [docs/design/v0.4-dashboard.md](design/v0.4-dashboard.md) の「10. 実装状況」、画面は [docs/design/screenshots/v0.4/](design/screenshots/v0.4/)。
-  - プレビュー: `https://b3f641c7-assistant-garage-test.okapi-community.workers.dev/admin/`（版 `b3f641c7-6e38-413e-82d9-609526a60f48`、本番に配信しない版、D1 なし、架空データのみ）。上げ直しは `npm run dashboard:preview`
-- `npm run check`（テスト 171 件、デモ、Wrangler ビルド、Miniflare D1 での結合確認、ダッシュボードのビルド）が通る。
+  - 同日、公式キャラクター（青い羽の生えたメガネ猫）とキャッチコピー「猫の手、貸します。」を組み込み、ホームを改善（表情 6 種の切り替え、上位 3 件、絞り込み、案件別・相手別、折りたたみ、縦の長さ 3660px → 1511px）。詳細と変更前後の比較は [docs/design/v0.4-brand.md](design/v0.4-brand.md)。
+  - プレビュー（最新）: `https://ab0a74c0-assistant-garage-test.okapi-community.workers.dev/admin/`（版 `ab0a74c0-5779-4bc5-b334-fce46f025b27`）。変更前の版 `https://b3f641c7-assistant-garage-test.okapi-community.workers.dev/admin/` も残っている。どちらも本番に配信しない版、D1 なし、架空データのみ。上げ直しは `npm run dashboard:preview`、場面は `?scene=day|morning|night|done`
+- `npm run check`（テスト 176 件、デモ、Wrangler ビルド、Miniflare D1 での結合確認、ダッシュボードのビルド）が通る。
 - Cloudflare テスト環境は okapi3@mac.com の個人アカウント。
 
 | 項目 | 値 |
@@ -32,7 +33,7 @@
 | Webhook URL | `https://assistant-garage-test.okapi-community.workers.dev/line/webhook` |
 | 秘密値（名前のみ） | `LINE_CHANNEL_SECRET`・`ADMIN_USER_IDS`・`OPENAI_API_KEY`・`ID_HASH_KEY` 登録済み。`PAIR_CODE` 削除済み。`ID_HASH_KEY` は 2026-12-25 にユーザーの明示指示でエージェントが `openssl rand -hex 32` をパイプで登録（値は画面・ファイルに出していない。一度決めたら変えない） |
 | AI の状態 | 2026-12-26 00:24 JST に `ai_settings.enabled='1'` に変更（変更前の復元ポイント `000000a7-00000000-0000514c-697ed929e46cec131d5b1d3a8cd3c977`、15:24:20 UTC）。上限は月 $3・日 $0.2 のまま。会話 1 件は `ai_enabled=0`（管理者の `/asista ai on` 待ち）。保存済みの発言 6 件はすべて解析対象外（`job=0`）。解析ジョブ・使用量は 0 件 |
-| ダッシュボードのプレビュー | `b3f641c7-6e38-413e-82d9-609526a60f48`（2026-12-26 00:51 JST、`dashboard/wrangler.toml`、本番に配信しない、D1 なし、架空データのみ）。この設定で `wrangler deploy` しない |
+| ダッシュボードのプレビュー | 最新 `ab0a74c0-5779-4bc5-b334-fce46f025b27`（2026-12-26 01:22 JST、キャラクター組み込み後）、変更前 `b3f641c7-6e38-413e-82d9-609526a60f48`（00:51 JST）。`dashboard/wrangler.toml`、本番に配信しない、D1 なし、架空データのみ。この設定で `wrangler deploy` しない |
 | 検証用の版 | v0.2 系の `f9ebf998-…`・`71d7c69c-…`・`eefae479-…`、v0.3.0 の `46255d24-…`（修正前）・`7f304cb1-…`（修正後）。いずれも本番に配信していない、D1 なし。トークンは削除済みで、利用期限（遅いもので 2026-12-26 02:05 頃）後は 410 を返す |
 
 v0.3.0 反映時のバックアップ（2026-12-25）:

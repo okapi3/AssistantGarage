@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {demoData} from '../src/admin/demo.js';
+import {demoData, demoScene} from '../src/admin/demo.js';
 import {createModel, dueOf, greeting} from '../src/admin/model.js';
 import {handleApi} from '../src/admin/api.js';
-import preview, {demoNow} from '../src/admin/preview.js';
+import preview, {demoNow, pickScene} from '../src/admin/preview.js';
 import worker from '../src/worker.js';
 import {fixClock, NOW} from './helpers.mjs';
 fixClock();
@@ -31,16 +31,70 @@ test('ホーム: 優先度順のセクションと、テンプレートの案内
   assert.deepEqual(titles('review'), ['チラシ入稿データの作成', 'ポスター印刷の発注']);
   assert.ok(titles('unsure').includes('内装業者への日程連絡'));
   assert.equal(h.greeting, 'こんにちは、おかぴさん。');
-  assert.equal(h.briefing[0], '今日中に対応したいことが 5 件あります。');
-  assert.match(h.briefing[1], /期限を過ぎている「見積書の再提出」/);
-  assert.equal(h.briefing[2], '確認をお願いされている件も 1 件あります。');
+  assert.equal(h.mood, 'concern');
+  assert.equal(h.message[0], '今日中に対応したいことが 5 件あります。');
+  assert.match(h.message[1], /期限を過ぎている「見積書の再提出」から一緒に片付けましょう/);
+  assert.ok(!('note' in h), '開発者向けの説明は設定へ移した');
+  assert.deepEqual(h.sections.filter(s => s.collapsed).map(s => s.id), ['their-reply', 'review', 'unsure', 'decisions']);
+});
+
+test('ホーム: 今日やることは優先度順の上位 3 件（期限切れ → 今日まで → 自分の返事）', () => {
+  const h = model().home();
+  assert.deepEqual(h.focus.map(c => [c.why, c.title]), [['期限切れ', '見積書の再提出'], ['今日まで', '販促資料の作成'], ['返事をする', '出張申請の承認可否']]);
+  assert.equal(h.focusTotal, 6);
+  for (const c of h.sections.flatMap(s => s.items)) assert.ok('groupId' in c && 'partner' in c, c.title);
+  assert.equal(h.focus[0].partner, '山本さん');
 });
 
 test('ホーム: 期限切れが無ければ、昨日引き受けたタスクから始めるよう案内する', () => {
   const d = demoData(NOW);
   d.tasks = d.tasks.filter(t => t.id !== 2);
   const h = createModel(d, NOW).home();
-  assert.equal(h.briefing[1], 'まずは昨日の「春の販促プロジェクト」で引き受けた販促資料の作成から始めるのがおすすめです。');
+  assert.equal(h.message[1], 'まずは昨日の「春の販促プロジェクト」で引き受けた販促資料の作成から始めるのがおすすめです。');
+  assert.equal(h.mood, 'normal');
+});
+
+test('アシさん: 朝は笑顔、深夜は眠そうに急がせず、すべて片付けば完了の顔', () => {
+  const morning = demoScene(NOW, 'morning'), night = demoScene(NOW, 'night'), done = demoScene(NOW, 'done');
+  const m = createModel(morning.data, morning.now).home();
+  assert.equal(m.mood, 'smile');
+  assert.equal(m.greeting, 'おはようございます、おかぴさん。');
+  const n = createModel(night.data, night.now).home();
+  assert.equal(n.mood, 'sleepy');
+  assert.equal(n.greeting, 'おかぴさん、遅くまでお疲れさまです。');
+  assert.equal(n.message[0], '昨日からの持ち越しが 2 件ありますが、急ぎでなければ朝に取り掛かりましょう。');
+  assert.equal(n.late, true);
+  const late = Date.UTC(2026, 11, 22, 14, 30);
+  assert.match(createModel(demoData(late), late).home().message[0], /明日の朝に取り掛かりましょう/);
+  const f = createModel(done.data, done.now).home();
+  assert.equal(f.mood, 'done');
+  assert.deepEqual(f.focus, []);
+  assert.match(f.message[0], /今日の分は全部おしまいです/);
+});
+
+test('アシさん: 抱えすぎのときは気遣い、返事が止まっていれば心配するが責めない', () => {
+  const d = demoData(NOW);
+  for (let i = 0; i < 4; i++) d.tasks.push({...d.tasks[0], id: 100 + i, title: `架空の作業 ${i}`});
+  const busy = createModel(d, NOW).home();
+  assert.match(busy.message[0], /少し多めです。全部を一度に抱えなくて大丈夫/);
+  const calm = demoData(NOW);
+  calm.tasks = calm.tasks.filter(t => ![1, 2].includes(t.id));
+  calm.requests.find(r => r.id === 2).created = NOW - 30 * HOUR;
+  const c = createModel(calm, NOW).home();
+  assert.equal(c.mood, 'concern');
+  assert.match(c.message[1], /中村さんへの返事（出張申請の承認可否）が昨日から止まっています/);
+  for (const h of [busy, c]) assert.doesNotMatch(h.message.join(''), /にゃ|忘れて|遅れて|ダメ|なぜ/);
+});
+
+test('プレビューの場面: 深夜に開くと深夜の場面、?scene で切り替え、不明な値は無視', () => {
+  assert.equal(createModel(pickScene(Date.UTC(2026, 11, 21, 16, 0), null).data, pickScene(Date.UTC(2026, 11, 21, 16, 0), null).now).home().mood, 'sleepy');
+  const day = pickScene(Date.UTC(2026, 11, 21, 16, 0), 'day');
+  assert.equal(createModel(day.data, day.now).home().greeting, 'おはようございます、おかぴさん。');
+  assert.equal(pickScene(NOW, '__proto__').now, NOW);
+});
+
+test('設定: 開発者向けの説明（追加の AI 呼び出しなし）は設定の「このアプリについて」に出す', () => {
+  assert.match(model().settings().about.join(''), /追加の AI 呼び出しはありません/);
 });
 
 test('あいさつは JST の時刻で変わり、期限は JST の日付で判定する', () => {
@@ -48,7 +102,8 @@ test('あいさつは JST の時刻で変わり、期限は JST の日付で判�
   assert.equal(greeting(at(7)), 'おはようございます');
   assert.equal(greeting(at(13)), 'こんにちは');
   assert.equal(greeting(at(20)), 'こんばんは');
-  assert.equal(greeting(at(2)), '遅くまでおつかれさまです');
+  assert.equal(greeting(at(2)), '遅くまでお疲れさまです');
+  assert.equal(greeting(at(23)), '遅くまでお疲れさまです');
   const midnight = Date.UTC(2026, 11, 22, 15, 5);
   assert.equal(dueOf({due_date: '2026-12-22'}, midnight).level, 'overdue');
   assert.equal(dueOf({due_date: '2026-12-23'}, midnight).level, 'today');
@@ -120,6 +175,7 @@ test('本番 Worker は認証が完成するまで /admin を公開しない', a
 test('夜中（JST 0 時直後）でも今日・昨日の区切りがずれない', () => {
   const now = Date.UTC(2026, 11, 22, 15, 5) + HOUR * 0;
   const h = createModel(demoData(now), now).home();
-  assert.equal(h.greeting, '遅くまでおつかれさまです、おかぴさん。');
+  assert.equal(h.greeting, 'おかぴさん、遅くまでお疲れさまです。');
+  assert.equal(h.mood, 'sleepy');
   assert.deepEqual(h.sections.find(s => s.id === 'today').items.map(i => i.title), ['販促資料の作成']);
 });
