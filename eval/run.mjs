@@ -1,16 +1,18 @@
 // 実 API 検証の実行役。解析の流れ（マスキング・入力組み立て・検証・確定）はローカルのメモリ内 SQLite で本番と同じコードを通し、
 // OpenAI の呼び出しだけを検証用 Worker（Version URL）に中継する。架空の会話だけを使い、本番 D1 には接続しない。
 // 使い方: EVAL_URL=https://<version>-assistant-garage-test.<subdomain>.workers.dev node eval/run.mjs [--pass 1] [--only id,id]
+//         [--set holdout]（改善に使っていない新規シナリオ） [--concurrency 4]
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {aiFixture, GROUP, USERS, MIN} from '../tests/helpers.mjs';
 import {SCHEMA, SYSTEM_PROMPT} from '../src/core/prompt.js';
 import * as budget from '../src/budget/budget.js';
-import {cases} from './cases.mjs';
 
 const LIMIT = 0.10;
 const MAX_OUTPUT = 2000;
-const CONCURRENCY = 4;
 const arg = name => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
+const set = arg('--set') ?? 'cases';
+const cases = set === 'holdout' ? (await import('./holdout.mjs')).holdout : (await import('./cases.mjs')).cases;
+const CONCURRENCY = Number(arg('--concurrency') ?? 4);
 const pass = Number(arg('--pass') ?? 1);
 const only = arg('--only')?.split(',');
 const url = process.env.EVAL_URL;
@@ -111,6 +113,6 @@ await Promise.all(Array.from({length: CONCURRENCY}, async () => {
   }
 }));
 results.sort((a, b) => todo.indexOf(cases.find(c => c.id === a.id)) - todo.indexOf(cases.find(c => c.id === b.id)));
-const file = `eval/.local/results-pass${pass}${only ? '-partial' : ''}.json`;
+const file = `eval/.local/results-${set === 'holdout' ? 'holdout-' : ''}pass${pass}${only ? '-partial' : ''}.json`;
 writeFileSync(file, JSON.stringify({pass, finished: new Date().toISOString(), halted, results}, null, 1));
 out(`\n完了: ${results.length}/${todo.length} 件, 累計 $${ledger.spent.toFixed(5)}（${ledger.calls} 回）${halted ? `, 停止理由: ${halted}` : ''} → ${file}`);
