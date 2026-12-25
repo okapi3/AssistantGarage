@@ -6,7 +6,8 @@ compatibility_date = "2026-01-01"
 crons = ["*/5 * * * *"]
 [vars]
 # AI 解析の全体スイッチ。"true" かつ D1 の ai_settings.enabled='1' のときだけ外部 AI を呼ぶ。
-AI_ENABLED = "false"
+# 会話ごとの有効化（管理者の /asista ai on）も要る。2026-12-26 にテストグループ限定で承認済み。
+AI_ENABLED = "true"
 AI_PROVIDER = "openai"
 AI_MODEL = "gpt-6-luna"
 AI_EFFORT = "low"
