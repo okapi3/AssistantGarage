@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {purge} from '../src/core/retention.js';
 import {SCHEMA} from '../src/core/prompt.js';
 import {progressFor, requestFor} from '../src/core/views.js';
-import {aiFixture} from './helpers.mjs';
+import {aiFixture, fixClock} from './helpers.mjs';
+fixClock();
 const DAY = 86400000;
 
 test('保持期間: 依頼は未対応・引き受け済みを 90 日、閉じたものを 30 日で消し、根拠も掃除する', async () => {

@@ -1,6 +1,13 @@
+import {mock} from 'node:test';
 import {fixture} from '../local.mjs';
 import {runAnalysis} from '../src/core/scheduler.js';
 export const MIN = 60000;
+// テストの時計。実行時刻に依存しないよう Date を固定する（既定は 2026-12-22(火) 12:00 JST）。
+export const NOW = Date.UTC(2026, 11, 22, 3, 0);
+export function fixClock(at = NOW) {
+  mock.timers.reset();
+  mock.timers.enable({apis: ['Date'], now: at});
+}
 // 架空の LINE 形式の ID。外部 AI への送信内容に含まれないことを全テストで検査する。
 export const GROUP = 'Cfake000000000000000000000000000g1';
 export const USERS = ['A', 'B', 'C', 'D', 'E'].map((x, i) => `Ufake00000000000000000000000000${String(i + 1).padStart(2, '0')}`);

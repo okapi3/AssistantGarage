@@ -245,6 +245,13 @@ export const scenarios = [
       assert.notEqual(at[0], at[1]);
       assert.match(f.calls[0].input.now, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\+09:00\([日月火水木金土]\)$/);
     }},
+  {id: 'date-01b', tag: '日付跨ぎ', title: 'JST の 0 時直後の解析で、前日の発言と当日の日付・曜日を正しく渡す',
+    at: Date.UTC(2026, 11, 22, 15, 5),
+    msgs: [[10, A, '今日中に送ります']],
+    check: f => {
+      assert.equal(f.calls[0].input.now, '2026-12-23T00:05+09:00(水)');
+      assert.match(f.calls[0].input.new_messages[0].at, /^12\/22\(火\) 23:55/);
+    }},
   {id: 'date-02', tag: '日付跨ぎ', title: '深夜の「今日中」は発言時刻で判断できるよう時刻を渡す',
     msgs: [[60, A, '今日中に返事します']],
     ai: {tasks: [{title: '返事', assignee: 'P1', due: due('今日中', '2026-12-25')}]},
@@ -448,9 +455,19 @@ export const scenarios = [
     expect: {calls: 0}},
   {id: 'budget-02', tag: '予算超過', title: '1 日の上限に近づいたら次の呼び出しをしない',
     setup: f => f.sql.exec(`UPDATE ai_settings SET value='0.002' WHERE key='daily_limit_usd'`),
-    phases: [{msgs: [[12, A, '1 回目']], runAgo: 10, respond: ok(analysis(), usage(4000, 2000))},
-      {msgs: [[6, A, '2 回目']]}],
+    phases: [{msgs: [[120, A, '1 回目']], runAgo: 100, respond: ok(analysis(), usage(4000, 2000))},
+      {msgs: [[30, A, '2 回目']]}],
     expect: {calls: 1}},
+  {id: 'budget-02b', tag: '予算超過', title: 'JST の 0 時をまたぐと 1 日の上限は新しい日で数え直す（月の上限は共通）',
+    at: Date.UTC(2026, 11, 22, 15, 5),
+    setup: f => f.sql.exec(`UPDATE ai_settings SET value='0.002' WHERE key='daily_limit_usd'`),
+    phases: [{msgs: [[20, A, '1 回目']], runAgo: 15, respond: ok(analysis(), usage(4000, 2000))},
+      {msgs: [[5, A, '2 回目']], respond: ok(analysis(), usage(4000, 2000))}],
+    expect: {calls: 2},
+    check: f => {
+      const rows = f.all(`SELECT period, round(spent_usd, 6) spent FROM ai_budget ORDER BY period`).map(r => [r.period, r.spent]);
+      assert.deepEqual(rows, [['D2026-12-22', 0.0014], ['D2026-12-23', 0.0014], ['M2026-12', 0.0028]]);
+    }},
   {id: 'budget-03', tag: '予算超過', title: '実額で精算し、日別・月別・モデル別に集計できる',
     msgs: [[30, A, '集計テスト']],
     respond: ok(analysis(), {input: 4000, cachedInput: 1000, cacheWrite: 0, output: 1000, reasoning: 400}),

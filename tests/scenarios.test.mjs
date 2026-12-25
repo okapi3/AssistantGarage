@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readdirSync} from 'node:fs';
-import {aiFixture, analysis, ok, GROUP, USERS} from './helpers.mjs';
+import {aiFixture, analysis, fixClock, ok, GROUP, NOW, USERS} from './helpers.mjs';
 
 // tests/fixtures/scenarios*.mjs をすべて読む。機能ごとのシナリオは別ファイルに置き、個別に追加・削除できるようにする。
 const files = readdirSync(new URL('./fixtures/', import.meta.url)).filter(f => /^scenarios.*\.mjs$/.test(f)).sort();
@@ -16,6 +16,7 @@ test('シナリオは 50 件以上・必要な分類を網羅', () => {
 });
 
 for (const sc of scenarios) test(`${sc.id} [${sc.tag}] ${sc.title}`, async () => {
+  fixClock(sc.at ?? NOW);
   const f = aiFixture(sc.fixture);
   await sc.setup?.(f);
   if (sc.msgs) assert.equal(await f.send(sc.msgs.map(m => f.say(...m))), 200);

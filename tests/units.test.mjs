@@ -12,7 +12,13 @@ import {purge} from '../src/core/retention.js';
 import {openai} from '../src/ai/openai.js';
 import {createProvider} from '../src/ai/provider.js';
 import * as budget from '../src/budget/budget.js';
-import {aiFixture, analysis, ok, A, B, MIN} from './helpers.mjs';
+import {aiFixture, analysis, fixClock, ok, A, B, MIN, NOW} from './helpers.mjs';
+fixClock();
+
+test('テストの時計は実行時刻に関係なく固定される', () => {
+  assert.equal(Date.now(), NOW);
+  assert.equal(new Date().toISOString(), '2026-12-22T03:00:00.000Z');
+});
 
 const DAY = 86400000;
 
