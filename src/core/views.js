@@ -37,6 +37,10 @@ export function requestFor(me, request) {
   return request.requester === me ? 'awaiting_their_reply' : 'others';
 }
 
+// 未解決のタスク: 未完了に加え、担当者の作業は終わったが報告・確認が済んでいないもの（status=done でも残る）。
+export const UNRESOLVED_TASK = `(status='open' OR (status='done' AND stage IN ('work_done','awaiting_review')))`;
+export const isUnresolved = t => t.status === 'open' || (t.status === 'done' && ['work_done', 'awaiting_review'].includes(t.stage));
+
 // タスクの段階を利用者の立場で読む。依頼者から見た「引き受け済み・着手」は報告待ち。
 export const PROGRESS_LABELS = {
   doing: '作業中', awaiting_report: '報告待ち', awaiting_my_review: '自分の確認待ち',

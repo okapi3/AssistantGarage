@@ -1,7 +1,7 @@
 // 依頼とタスクの分離・タスクの段階・導出ボール（v0.3.0）の架空シナリオ。書式は scenarios.mjs と同じ。
 import assert from 'node:assert/strict';
 import {A, B, analysis, ok} from '../helpers.mjs';
-import {progressFor, requestFor} from '../../src/core/views.js';
+import {isUnresolved, progressFor, requestFor, UNRESOLVED_TASK} from '../../src/core/views.js';
 
 const rows = (f, sql) => f.all(sql).map(r => ({...r}));
 const requests = f => rows(f, 'SELECT key,status,task_id,needs_confirmation FROM requests ORDER BY id');
@@ -138,16 +138,38 @@ export const scenarios = [
       assert.deepEqual(requests(f), []);
       assert.deepEqual(f.all('SELECT key FROM tasks ORDER BY id').map(r => r.key), ['T1', 'T2']);
     }},
-  {id: 'req-15', tag: '依頼', title: '了承された依頼と同じ担当・依頼者の未完了タスクがあれば、タスクを重ねて作らない',
+  {id: 'req-15', tag: '依頼', title: '同じ担当者・依頼者でも、内容の違う依頼が了承されたら別のタスクにする',
     phases: [
       {msgs: [[300, A, '見積書の作成お願いします'], [299, B, '了解です']], runAgo: 290,
-        ai: {tasks: [{title: '見積書の作成', assignee: 'P2', requester: 'P1'}]}},
+        ai: {tasks: [{title: '見積書の作成', assignee: 'P2', requester: 'P1', evidence: ['m1', 'm2']}]}},
       {msgs: [[200, A, '別件ですが、請求書も作れますか？']], runAgo: 190,
         ai: {requests: [{title: '請求書の作成', requester: 'P1', addressee: 'P2'}]}},
       {msgs: [[100, B, 'はい、やります']], ai: {requests: [{op: 'accept', target: 'R1'}]}}],
     check: f => {
-      assert.equal(f.all('SELECT count(*) n FROM tasks')[0].n, 1);
+      assert.deepEqual(rows(f, 'SELECT key,title,assignee,requester,status FROM tasks ORDER BY id'), [
+        {key: 'T1', title: '見積書の作成', assignee: 'P2', requester: 'P1', status: 'open'},
+        {key: 'T2', title: '請求書の作成', assignee: 'P2', requester: 'P1', status: 'open'}]);
+      assert.deepEqual(requests(f), [{key: 'R1', status: 'accepted', task_id: 2, needs_confirmation: 0}]);
+    }},
+  {id: 'req-15b', tag: '依頼', title: '了承と同じ発言から AI がタスクも作ったら、依頼からはタスクを重ねて作らない',
+    phases: [
+      {msgs: [[210, B, 'お疲れ様です'], [200, A, '請求書を作ってもらえますか？']], runAgo: 190,
+        ai: {requests: [{title: '請求書の作成', requester: 'P1', addressee: 'P2', evidence: ['m2']}]}},
+      {msgs: [[100, B, 'はい、やります']],
+        ai: {tasks: [{title: '請求書を作る', assignee: 'P2', requester: 'P1', evidence: ['c2', 'm1']}],
+          requests: [{op: 'accept', target: 'R1', evidence: ['m1']}]}}],
+    check: f => {
+      assert.deepEqual(f.all('SELECT key,title FROM tasks').map(r => [r.key, r.title]), [['T1', '請求書を作る']]);
       assert.deepEqual(requests(f).map(r => r.status), ['accepted']);
+    }},
+  {id: 'req-15c', tag: '依頼', title: '同じ解析で引き受けたタスクと別の発言の依頼は、同じ相手でも返答待ちとして残す',
+    msgs: [[30, A, 'バナーお願いできますか'], [25, B, 'やります！'], [20, A, 'あと、来月のチラシもお願いできたりしますか？']],
+    ai: {tasks: [{title: 'バナー制作', assignee: 'P2', requester: 'P1', evidence: ['m1', 'm2']}],
+      requests: [{title: 'チラシ制作', requester: 'P1', addressee: 'P2', evidence: ['m3']}]},
+    check: f => {
+      assert.deepEqual(f.all('SELECT title FROM tasks').map(r => r.title), ['バナー制作']);
+      assert.deepEqual(rows(f, 'SELECT title,status FROM requests'), [{title: 'チラシ制作', status: 'awaiting_reply'}]);
+      assert.deepEqual(balls(f), [['P2', 'reply', 'derived']]);
     }},
   {id: 'req-16', tag: 'タスク段階', title: '取消・変更に commitment=false が付いていても、それだけでは要確認にしない',
     phases: [
@@ -174,5 +196,43 @@ export const scenarios = [
         [{title: 'ロゴデータの送付', assignee: 'P2', requester: 'P1', status: 'done', stage: 'completed'}]);
       assert.deepEqual(f.all(`SELECT holder,kind,status FROM balls WHERE origin='derived'`).map(r => [r.holder, r.kind, r.status]),
         [['P1', 'reply', 'superseded']]);
+    }},
+  {id: 'req-18', tag: 'タスク段階', title: '作業完了・確認待ち・承認・差し戻しを区別でき、done でも確認待ちは未解決として取れる',
+    phases: [
+      {msgs: [[500, A, '資料・見積・請求書・議事録をお願いします'], [499, B, '全部やります']], runAgo: 490,
+        ai: {tasks: ['資料', '見積', '請求書', '議事録'].map(title => ({title, assignee: 'P2', requester: 'P1', evidence: ['m1', 'm2']}))}},
+      {msgs: [[400, B, '資料できました。見積と請求書も送ったのでご確認ください。議事録も送りました']], runAgo: 390,
+        ai: {tasks: [{op: 'update', target: 'T1', event: 'work_done'}, {op: 'update', target: 'T2', event: 'request_review'},
+          {op: 'update', target: 'T3', event: 'request_review'}, {op: 'update', target: 'T4', event: 'request_review'}]}},
+      {msgs: [[300, A, '見積 OK です。請求書は宛名を直してください。議事録もこれで大丈夫です']],
+        ai: {tasks: [{op: 'update', target: 'T2', event: 'approve'}, {op: 'update', target: 'T3', event: 'reopen'},
+          {op: 'update', target: 'T4', event: 'approve'}]}}],
+    check: f => {
+      const tasks = rows(f, 'SELECT key,status,stage FROM tasks ORDER BY id');
+      assert.deepEqual(tasks, [
+        {key: 'T1', status: 'done', stage: 'work_done'}, {key: 'T2', status: 'done', stage: 'completed'},
+        {key: 'T3', status: 'open', stage: 'in_progress'}, {key: 'T4', status: 'done', stage: 'completed'}]);
+      assert.deepEqual(tasks.filter(isUnresolved).map(t => t.key), ['T1', 'T3']);
+      assert.deepEqual(f.all(`SELECT key FROM tasks WHERE ${UNRESOLVED_TASK} ORDER BY id`).map(r => r.key), ['T1', 'T3']);
+      assert.equal(progressFor('P1', {...tasks[0], assignee: 'P2', requester: 'P1'}), 'work_done');
+      assert.equal(progressFor('P1', {...tasks[2], assignee: 'P2', requester: 'P1'}), 'awaiting_report');
+      const events = f.all(`SELECT t.key, r.diff FROM task_revisions r JOIN tasks t ON t.id=r.task_id WHERE r.op='update' ORDER BY r.id`)
+        .map(r => [r.key, JSON.parse(r.diff).event]);
+      assert.deepEqual(events, [['T1', 'work_done'], ['T2', 'request_review'], ['T3', 'request_review'], ['T4', 'request_review'],
+        ['T2', 'approve'], ['T3', 'reopen'], ['T4', 'approve']]);
+    }},
+  {id: 'req-18b', tag: 'タスク段階', title: '確認待ち（status=done）のタスクは次の解析の未完了タスクに渡り、依頼者に返答のボールが残る',
+    phases: [
+      {msgs: [[300, A, '資料お願いします'], [299, B, 'やります']], runAgo: 290,
+        ai: {tasks: [{title: '資料作成', assignee: 'P2', requester: 'P1'}]}},
+      {msgs: [[200, B, '資料送りました、ご確認ください']], runAgo: 190, ai: {tasks: [{op: 'update', target: 'T1', event: 'request_review'}]}},
+      {msgs: [[100, A, '今日は外出なので明日見ます']],
+        respond: req => {
+          assert.deepEqual(req.input.open_tasks.map(t => [t.key, t.stage]), [['T1', 'awaiting_review']]);
+          return ok(analysis());
+        }}],
+    check: f => {
+      assert.deepEqual(rows(f, 'SELECT status,stage FROM tasks'), [{status: 'done', stage: 'awaiting_review'}]);
+      assert.deepEqual(balls(f), [['P1', 'reply', 'derived']]);
     }}
 ];

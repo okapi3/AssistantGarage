@@ -99,8 +99,10 @@ export function validateAnalysis(out, ctx) {
     const req = {op, target: null, title: text(r.title, 120), requester: alias(r.requester), addressee: alias(r.addressee),
       kind: oneOf(r.kind, ['task', 'question', 'confirmation'], 'task'), confidence: c,
       needsConfirmation: r.needs_confirmation === true || c < LOW_CONFIDENCE, evidence: ev};
-    // 同じ解析で引き受けたタスクがある相手への依頼・応答は、そのタスクと重複するので記録しない。
-    const taken = result.tasks.some(t => t.op === 'create' && t.commitment && t.assignee && t.assignee === req.addressee);
+    // 同じ解析で同じ相手が引き受けたタスクと根拠の発言が重なる依頼・応答は、そのタスクと重複するので記録しない。
+    // 担当者の一致だけでは判定しない（同じ相手への別の依頼は残す）。
+    const taken = result.tasks.some(t => t.op === 'create' && t.commitment && t.assignee && t.assignee === req.addressee
+      && t.evidence.some(e => ev.includes(e)));
     if (taken && (op === 'create' || !r.target)) continue;
     if (op === 'create') { if (req.title) result.requests.push(req); else drop(); continue; }
     if (!(ctx.openRequests ?? []).some(x => x.key === r.target)) { toConfirm(r, ev, c); continue; }

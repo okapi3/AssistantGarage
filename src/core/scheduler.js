@@ -6,6 +6,7 @@ import {restoreFacts} from './facts.js';
 import {buildRequest} from './prompt.js';
 import {validateAnalysis} from './validate.js';
 import {commitRequests, deriveBalls} from './requests.js';
+import {UNRESOLVED_TASK} from './views.js';
 
 const MIN = 60000;
 export const RULES = {quietMs: 5 * MIN, maxPending: 30, maxWaitMs: 30 * MIN};
@@ -98,7 +99,7 @@ async function analyze(ctx, target) {
     const {results: requests} = await q(`SELECT key,title,requester,addressee,kind,status FROM requests
       WHERE conversation_id=? AND status IN ('received','awaiting_reply') ORDER BY updated DESC LIMIT 30`, conversation).all();
     const {results: tasks} = await q(`SELECT key,title,assignee,requester,due_date,due_text,stage FROM tasks
-      WHERE conversation_id=? AND (status='open' OR (status='done' AND stage IN ('work_done','awaiting_review')))
+      WHERE conversation_id=? AND ${UNRESOLVED_TASK}
       ORDER BY updated DESC LIMIT 30`, conversation).all();
     const {results: facts} = await q(`SELECT s.key,s.kind,s.label,
         (SELECT coalesce(value,text) FROM facts f WHERE f.subject_id=s.id AND f.status='active' AND f.state='confirmed' ORDER BY f.id DESC LIMIT 1) AS current,
@@ -304,7 +305,8 @@ function commitTasks({db, now}, {conversation}, job, v, refs, openTasks, lastKey
       continue;
     }
     // 確信の低い変更・完了・取消は反映せず、要確認として記録だけ残す。
-    const diff = t.op === 'update' ? {title: t.title, assignee: t.assignee, requester: t.requester, due: t.dueDate ?? t.dueText} : {};
+    const diff = t.op === 'update' ? {title: t.title, assignee: t.assignee, requester: t.requester, due: t.dueDate ?? t.dueText,
+      event: t.event === 'none' ? undefined : t.event} : {};
     if (t.needsConfirmation) out.push(
       q(`UPDATE tasks SET needs_confirmation=1,updated=? WHERE conversation_id=? AND key=? AND status='open'`, now, conversation, t.target),
       revision(t.target, t.op, {...diff, proposed: true}));
