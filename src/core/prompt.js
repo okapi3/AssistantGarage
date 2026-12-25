@@ -11,7 +11,10 @@ export const SYSTEM_PROMPT = `あなたは会話記録を分析し、指定さ�
 # 判定方針
 - 解析の中心は new_messages。context_messages は直前の流れの参考で、そこから新しいタスクや事実を作らない。
 - タスクは、誰かが行うと明確に引き受けた・依頼したものだけ。雑談・冗談・仮定・願望・社交辞令はタスクにせず、ignored に理由を書く。
-- 曖昧なものは確定扱いしない。confidence を下げ、needs_confirmation を true にする。
+- 「また連絡します」「今度〜しましょう」のような社交辞令や、時期も内容も決まっていない誘いはタスクにしない。
+- 依頼に相手がまだ応じていない（了承の発言が無い）ときは、commitment を false、needs_confirmation を true にする。
+- 成果物や作業が複数あるときは 1 つずつ別のタスクにする。完了・変更・取消を個別に追えるようにするため。
+- 曖昧なものは確定扱いしない。confidence を下げ、needs_confirmation を true にする。「落ち着いたら」「そのうち」など時期をぼかす表現は、date を null にして text に原文を残す。
 - 既存タスクの変更・完了・取消は open_tasks の key を target に指定する。該当が無ければ needs_confirmation を true にした to_confirm の事実として facts に入れる。
 - 同じ内容のタスクを open_tasks と重複して作らない。
 - 日付は now と各発言の at（曜日付き、日本時間）を基準に解釈する。一意に決まらなければ date を null にし、text に原文の表現を残す。
@@ -57,7 +60,7 @@ const parse = s => { try { return JSON.parse(s); } catch { return []; } };
 export function buildRequest({now, messages, context, summary, tasks, aliasOf, maxChars = 16000}) {
   const mask = createMasker();
   const refs = new Map();
-  const line = (r, ref) => { refs.set(ref, {mid: r.mid, sent: r.sent});
+  const line = (r, ref) => { refs.set(ref, {mid: r.mid, sent: r.sent, body: r.body ?? ''});
     return {ref, at: formatAt(r.sent), from: aliasOf(r.sender), text: mask(clip(r.body ?? '', 500))}; };
   const input = {
     now: formatNow(now),

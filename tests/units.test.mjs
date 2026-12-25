@@ -78,6 +78,19 @@ test('検証: 日付・確信度・長さを正規化する', () => {
   assert.deepEqual([v.facts[0].kind, v.facts[0].needs_confirmation], ['to_confirm', true]);
 });
 
+test('検証: 未了承の依頼と、時期をぼかす発言を根拠にするタスクは要確認にする', () => {
+  const said = new Map([['m1', {mid: '1', sent: 1, body: '請求書の再発行お願いできますか？'}],
+    ['m2', {mid: '2', sent: 2, body: '落ち着いたら見ておきますね'}], ['m3', {mid: '3', sent: 3, body: '金曜までに送ります'}]]);
+  const v = validateAnalysis(analysis({tasks: [
+    {title: '未了承', assignee: 'P2', commitment: false, evidence: ['m1']},
+    {title: '曖昧', assignee: 'P2', evidence: ['m2']},
+    {title: '明確', assignee: 'P2', due: {text: '金曜', date: '2027-01-08', certainty: 'explicit'}, evidence: ['m3']},
+    {op: 'complete', target: 'T1', evidence: ['m2']}
+  ]}), {...ctx, refs: said});
+  assert.deepEqual(v.tasks.map(t => [t.title, t.commitment, t.needsConfirmation]),
+    [['未了承', false, true], ['曖昧', true, true], ['明確', true, false], [null, true, false]]);
+});
+
 test('検証: 対象不明の変更は要確認の事実に、指示文だけを根拠にする結果は捨てる', () => {
   const v = validateAnalysis(analysis({
     tasks: [{op: 'complete', target: 'T7', title: '例の件'}, {op: 'update', target: 'T1', evidence: ['m2']}],
@@ -99,7 +112,7 @@ test('入力: 文脈から削り、それでも長ければ本文を切り詰め
   assert.ok(JSON.stringify(r.input).length <= 1200);
   assert.equal(r.input.context_messages.length, 0);
   assert.deepEqual([...r.refs.keys()], ['m1', 'm2']);
-  assert.deepEqual(r.refs.get('m1'), {mid: 'L10', sent: Date.UTC(2027, 0, 4, 1, 10)});
+  assert.deepEqual(r.refs.get('m1'), {mid: 'L10', sent: Date.UTC(2027, 0, 4, 1, 10), body: 'あ'.repeat(400)});
   assert.ok(!JSON.stringify(r.input).includes('L10'));
   const full = buildRequest({now: 0, messages: [row(10, 10)], context: [row(1, 10)], summary: null, tasks: [], aliasOf});
   assert.deepEqual(full.input.context_messages.map(m => m.ref), ['c1']);

@@ -1,6 +1,8 @@
 // AI の出力は Structured Outputs でも信用せず、ここで業務ルールに合わせて正規化する。
 // 根拠の無い結果、存在しない参照、範囲外の値は捨てるか要確認に倒す。
 const LOW_CONFIDENCE = 0.6;
+// 時期をぼかす言い回し。AI が期限の原文を返さなくても、根拠の発言にあれば要確認にする。
+const VAGUE = /落ち着(いたら|き次第)|そのうち|いつか|近いうちに?|手が(空いたら|空き次第)|余裕が(あれば|できたら)|時間が(あれば|できたら)|気が向いたら|機会があれば|暇な(とき|時)|多分|たぶん|かもしれ|行けたら/;
 const text = (v, n) => typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null;
 const list = (v, n, len) => Array.isArray(v) ? v.map(x => text(x, len)).filter(Boolean).slice(0, n) : [];
 const oneOf = (v, allowed, fallback) => allowed.includes(v) ? v : fallback;
@@ -43,9 +45,10 @@ export function validateAnalysis(out, {refs, aliases, openKeys}) {
     const due = t.due && typeof t.due === 'object' ? t.due : {};
     const date = isDate(due.date) ? due.date : null;
     const certainty = date ? oneOf(due.certainty, ['explicit', 'inferred'], 'inferred') : 'unknown';
+    const vague = (op === 'create' || op === 'update') && ev.some(r => VAGUE.test(refs.get(r)?.body ?? ''));
     const task = {op, target: null, title: text(t.title, 120), assignee: alias(t.assignee), requester: alias(t.requester),
       dueDate: date, dueText: text(due.text, 60), certainty, commitment: t.commitment !== false, confidence: c,
-      needsConfirmation: t.needs_confirmation === true || c < LOW_CONFIDENCE ||
+      needsConfirmation: t.needs_confirmation === true || c < LOW_CONFIDENCE || t.commitment === false || vague ||
         (!date && !!text(due.text, 60)) || (op === 'create' && !alias(t.assignee)), evidence: ev};
     if (op === 'create') { if (!task.title) { drop(); continue; } result.tasks.push(task); continue; }
     if (!openKeys.has(t.target)) { toConfirm(t, ev, c); continue; }
