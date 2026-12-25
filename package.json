@@ -11,7 +11,11 @@
     "demo": "node demo.mjs",
     "build": "wrangler deploy --dry-run --outdir dist",
     "smoke": "npm run build && node smoke.cjs",
-    "check": "npm test && npm run demo && npm run smoke"
+    "check": "npm test && npm run demo && npm run smoke && npm run dashboard:build",
+    "dashboard:dev": "wrangler dev -c dashboard/wrangler.toml --port 8788",
+    "dashboard:build": "wrangler deploy --dry-run -c dashboard/wrangler.toml --outdir dist-dashboard",
+    "dashboard:preview": "wrangler versions upload -c dashboard/wrangler.toml --message \"ダッシュボードのデザインプレビュー（架空データのみ）\"",
+    "dashboard:screenshot": "node dashboard/screenshot.mjs"
   },
   "devDependencies": {
     "wrangler": "4.177.0"

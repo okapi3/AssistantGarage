@@ -1,0 +1,247 @@
+// 管理ダッシュボードの表示用データ。解析結果の行（D1 または架空データ）から、ログイン利用者の立場で組み立てる。
+// AI は呼ばない。秘書の案内文もテンプレートから作る。
+import {isUnresolved, progressFor, PROGRESS_LABELS} from '../core/views.js';
+
+const DAY = 86400000, JST = 9 * 3600000;
+const WEEK = ['日', '月', '火', '水', '木', '金', '土'];
+export const dayOf = ts => new Date(ts + JST).toISOString().slice(0, 10);
+const shift = (day, n) => new Date(Date.parse(day) + n * DAY).toISOString().slice(0, 10);
+const md = day => { const d = new Date(Date.parse(day)); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEK[d.getUTCDay()]}）`; };
+const hm = ts => new Date(ts + JST).toISOString().slice(11, 16);
+
+export function relDay(ts, now) {
+  const diff = (Date.parse(dayOf(now)) - Date.parse(dayOf(ts))) / DAY;
+  return diff === 0 ? '今日' : diff === 1 ? '昨日' : diff === 2 ? 'おととい' : md(dayOf(ts));
+}
+export function relTime(ts, now) {
+  const m = Math.round((now - ts) / 60000);
+  if (m < 1) return 'たった今';
+  if (m < 60) return `${m} 分前`;
+  if (m < 24 * 60 && dayOf(ts) === dayOf(now)) return `${Math.floor(m / 60)} 時間前`;
+  return `${relDay(ts, now)} ${hm(ts)}`;
+}
+export function greeting(now) {
+  const h = new Date(now + JST).getUTCHours();
+  return h < 4 ? '遅くまでおつかれさまです' : h < 10 ? 'おはようございます' : h < 18 ? 'こんにちは' : 'こんばんは';
+}
+
+// 期限の表示と緊急度（overdue / today / soon / later / none）
+export function dueOf(t, now) {
+  const today = dayOf(now);
+  if (!t.due_date) return t.due_text ? {label: `「${t.due_text}」`, level: 'vague'} : {label: '期限なし', level: 'none'};
+  if (t.due_date < today) return {label: `期限切れ ${md(t.due_date)}`, level: 'overdue'};
+  if (t.due_date === today) return {label: '今日まで', level: 'today'};
+  if (t.due_date === shift(today, 1)) return {label: '明日まで', level: 'soon'};
+  return {label: `${md(t.due_date)}まで`, level: t.due_date <= shift(today, 3) ? 'soon' : 'later'};
+}
+
+const STAGE_LABEL = {...PROGRESS_LABELS, accepted: '引き受け済み', doing: '作業中'};
+const EVENT_LABEL = {start: '着手', work_done: '作業完了', request_review: '確認依頼', approve: '承認', reopen: '差し戻し'};
+const CONF = c => c >= 0.85 ? '高' : c >= 0.7 ? '中' : '低';
+
+export function createModel(d, now) {
+  const me = d.me.alias;
+  const today = dayOf(now);
+  const group = id => d.groups.find(g => g.id === id);
+  const groupName = id => group(id)?.name ?? '不明なグループ';
+  const person = (conv, alias) => !alias ? '未定' : alias === me ? 'あなた' : d.people[conv]?.[alias] ?? alias;
+  const latestSummary = conv => d.summaries.filter(s => s.conversation_id === conv).sort((a, b) => b.created - a.created)[0] ?? null;
+  const progress = t => {
+    if (t.status === 'cancelled') return 'cancelled';
+    if (t.stage === 'accepted' && t.assignee === me) return 'accepted';
+    return progressFor(me, t);
+  };
+
+  const taskCard = t => {
+    const due = dueOf(t, now), p = progress(t);
+    return {type: 'task', id: t.id, href: `#/task/${t.id}`, title: t.title, group: groupName(t.conversation_id),
+      who: t.assignee === me ? (t.requester && t.requester !== me ? `${person(t.conversation_id, t.requester)}から` : '自分のタスク')
+        : `${person(t.conversation_id, t.assignee)}が担当`,
+      due: due.label, dueLevel: due.level, progress: STAGE_LABEL[p] ?? p, progressKey: p,
+      unsure: !!t.needs_confirmation};
+  };
+  const requestCard = r => ({type: 'request', id: r.id, href: `#/request/${r.id}`, title: r.title, group: groupName(r.conversation_id),
+    who: r.addressee === me ? `${person(r.conversation_id, r.requester)}から` : `${person(r.conversation_id, r.addressee)}の返事待ち`,
+    due: relTime(r.created, now), dueLevel: 'none', progress: r.addressee === me ? '返事をする' : '返事待ち',
+    progressKey: r.addressee === me ? 'my_reply' : 'their_reply', unsure: !!r.needs_confirmation});
+  const ballCard = b => ({type: 'ball', id: b.id, href: `#/conversation/${b.conversation_id}`, title: b.about, group: groupName(b.conversation_id),
+    who: '会話の流れから', due: relTime(b.created, now), dueLevel: 'none', progress: '返事をする', progressKey: 'my_reply', unsure: false});
+  const factCard = f => ({type: 'fact', id: f.id, href: `#/conversation/${f.conversation_id}`, title: f.value ? `${f.label ?? f.text}：${f.value}` : f.text,
+    group: groupName(f.conversation_id), who: f.state === 'proposed' ? '提案の段階' : '決定', due: relTime(f.created, now),
+    dueLevel: 'none', progress: f.state === 'proposed' ? '未確定' : '決定', progressKey: f.state, unsure: f.state !== 'confirmed' || !!f.needs_confirmation});
+
+  const live = d.tasks.filter(isUnresolved);
+  const mine = live.filter(t => t.assignee === me && t.status === 'open');
+  const byDue = (a, b) => (a.due_date ?? '9999') .localeCompare(b.due_date ?? '9999') || a.created - b.created;
+  const overdue = mine.filter(t => t.due_date && t.due_date < today && !t.needs_confirmation).sort(byDue);
+  const dueToday = mine.filter(t => t.due_date === today && !t.needs_confirmation).sort(byDue);
+  const openReq = d.requests.filter(r => r.status === 'awaiting_reply' || r.status === 'received');
+  const myReplies = [...openReq.filter(r => r.addressee === me && !r.needs_confirmation).sort((a, b) => a.created - b.created)];
+  const aiBalls = d.balls.filter(b => b.status === 'active' && b.origin === 'ai' && b.kind === 'reply' && b.holder === me);
+  const myWork = mine.filter(t => !overdue.includes(t) && !dueToday.includes(t) && !t.needs_confirmation).sort(byDue);
+  const theirReplies = openReq.filter(r => r.requester === me && r.addressee && r.addressee !== me && !r.needs_confirmation)
+    .sort((a, b) => a.created - b.created);
+  const review = live.filter(t => t.stage === 'awaiting_review' && (t.requester === me || t.assignee === me))
+    .sort((a, b) => (a.requester === me ? 0 : 1) - (b.requester === me ? 0 : 1) || b.updated - a.updated);
+  const unsure = [
+    ...live.filter(t => t.needs_confirmation).map(t => ({item: t, card: taskCard(t), reason: taskReason(t)})),
+    ...openReq.filter(r => r.needs_confirmation).map(r => ({item: r, card: requestCard(r), reason: '返事が必要かどうか、はっきりしません'})),
+    ...d.facts.filter(f => f.state === 'proposed' || (f.state === 'confirmed' && (f.needs_confirmation || f.kind === 'to_confirm')))
+      .map(f => ({item: f, card: factCard(f), reason: f.state === 'proposed' ? '提案の段階で、まだ決まっていません' : '確認が必要な事項です'}))
+  ];
+  const decisions = d.facts.filter(f => f.state === 'confirmed' && f.kind !== 'to_confirm' && !f.needs_confirmation && now - f.created < 3 * DAY)
+    .sort((a, b) => b.created - a.created).slice(0, 5);
+
+  function taskReason(t) {
+    if (!t.commitment) return '相手が引き受けたかどうか、はっきりしません';
+    if (t.strength === 'tentative') return '「できたら」など、約束があいまいです';
+    if (!t.due_date && t.due_text) return `期限「${t.due_text}」の日付が決まりません`;
+    if (t.strength === 'conditional' && !t.trigger_text) return '実行の条件がはっきりしません';
+    return 'AI の確信度が低めです';
+  }
+
+  function briefing() {
+    const urgent = overdue.length + dueToday.length + myReplies.length + aiBalls.length;
+    const lines = [];
+    if (!urgent) lines.push('今日急いで対応することはありません。');
+    else lines.push(`今日中に対応したいことが ${urgent} 件あります。`);
+    const first = overdue[0] ?? dueToday[0];
+    if (first && overdue.includes(first))
+      lines.push(`まずは期限を過ぎている「${first.title}」（${groupName(first.conversation_id)}）から片付けるのがおすすめです。`);
+    else if (first)
+      lines.push(`まずは${relDay(first.created, now)}の「${groupName(first.conversation_id)}」で引き受けた${first.title}から始めるのがおすすめです。`);
+    else if (myReplies[0])
+      lines.push(`まずは${person(myReplies[0].conversation_id, myReplies[0].requester)}への返事（${myReplies[0].title}）から始めるのがおすすめです。`);
+    const myReview = review.filter(t => t.requester === me).length;
+    if (myReview) lines.push(`確認をお願いされている件も ${myReview} 件あります。`);
+    else if (!urgent && theirReplies.length) lines.push(`相手からの返事を ${theirReplies.length} 件待っています。`);
+    return lines;
+  }
+
+  const section = (id, title, items, hint) => ({id, title, hint, count: items.length, items});
+
+  return {
+    home() {
+      return {greeting: `${greeting(now)}、${d.me.name}さん。`, date: `${md(today)}`, briefing: briefing(),
+        note: '解析結果をもとに自動で作成しています（追加の AI 呼び出しはありません）。',
+        counts: {overdue: overdue.length, today: dueToday.length, myReply: myReplies.length + aiBalls.length, review: review.length, unsure: unsure.length},
+        sections: [
+          section('overdue', '期限を過ぎている事項', overdue.map(taskCard), '早めに対応するか、期限を相談しましょう'),
+          section('today', '今日の優先事項', dueToday.map(taskCard)),
+          section('my-reply', '自分の返信待ち', [...myReplies.map(requestCard), ...aiBalls.map(ballCard)]),
+          section('my-work', '自分の作業タスク', myWork.map(taskCard)),
+          section('their-reply', '相手からの返信待ち', theirReplies.map(requestCard)),
+          section('review', '確認待ち', review.map(taskCard)),
+          section('unsure', 'AI が判断に迷っている事項', unsure.map(u => ({...u.card, reason: u.reason}))),
+          section('decisions', '最近の決定事項', decisions.map(factCard))
+        ]};
+    },
+    tasks(view = 'mine') {
+      const sets = {
+        mine: live.filter(t => t.assignee === me).sort(byDue),
+        theirs: live.filter(t => t.assignee !== me).sort(byDue),
+        review,
+        done: d.tasks.filter(t => !isUnresolved(t) && t.status !== 'invalidated').sort((a, b) => b.updated - a.updated)
+      };
+      return {view, counts: Object.fromEntries(Object.entries(sets).map(([k, v]) => [k, v.length])), items: (sets[view] ?? sets.mine).map(taskCard)};
+    },
+    task(id) {
+      const t = d.tasks.find(x => x.id === id && x.status !== 'invalidated');
+      if (!t) return null;
+      const s = latestSummary(t.conversation_id);
+      return {...taskCard(t), assignee: person(t.conversation_id, t.assignee), requester: person(t.conversation_id, t.requester),
+        dueDetail: t.due_date ? `${md(t.due_date)}${t.due_text ? `（原文「${t.due_text}」）` : ''}${t.due_certainty === 'inferred' ? '・推定' : ''}`
+          : t.due_text ? `原文「${t.due_text}」（日付は未確定）` : 'なし',
+        groupId: t.conversation_id, confidence: t.confidence, confidenceLabel: CONF(t.confidence),
+        strength: t.strength === 'conditional' ? `条件付き（${t.trigger_text ?? '条件不明'}）` : t.strength === 'tentative' ? 'あいまいな約束' : null,
+        reason: t.needs_confirmation ? taskReason(t) : null,
+        summary: s && {topic: s.topic, situation: s.situation, at: relTime(s.created, now)},
+        evidence: evidenceOf('task', t.id, t.conversation_id),
+        history: d.taskRevisions.filter(r => r.task_id === t.id).sort((a, b) => b.created - a.created)
+          .map(r => ({at: relTime(r.created, now), text: historyText(r, t.conversation_id)}))};
+    },
+    request(id) {
+      const r = d.requests.find(x => x.id === id && x.status !== 'invalidated');
+      if (!r) return null;
+      return {...requestCard(r), requester: person(r.conversation_id, r.requester), addressee: person(r.conversation_id, r.addressee),
+        groupId: r.conversation_id, confidence: r.confidence, confidenceLabel: CONF(r.confidence),
+        evidence: evidenceOf('request', r.id, r.conversation_id)};
+    },
+    conversations() {
+      return {items: d.groups.map(g => {
+        const s = latestSummary(g.id);
+        return {id: g.id, name: g.name, href: `#/conversation/${g.id}`, topic: s?.topic ?? 'まだ要約がありません',
+          situation: s?.situation ?? '', at: g.lastAnalyzed ? relTime(g.lastAnalyzed, now) : '未解析',
+          openTasks: live.filter(t => t.conversation_id === g.id).length,
+          waiting: openReq.filter(r => r.conversation_id === g.id).length, saving: g.saving, ai: g.ai};
+      })};
+    },
+    conversation(id) {
+      const g = group(id);
+      if (!g) return null;
+      const s = latestSummary(id);
+      const subjects = d.facts.filter(f => f.conversation_id === id && f.state !== 'rejected' && f.state !== 'withdrawn');
+      return {id, name: g.name, summary: s && {topic: s.topic, situation: s.situation, decided: s.decided, unresolved: s.unresolved, at: relTime(s.created, now)},
+        tasks: live.filter(t => t.conversation_id === id).sort(byDue).map(taskCard),
+        requests: openReq.filter(r => r.conversation_id === id).map(requestCard),
+        facts: subjects.filter(f => f.state === 'confirmed' && f.kind !== 'to_confirm').sort((a, b) => b.created - a.created)
+          .map(f => ({title: f.label ?? f.text, value: f.value, at: relTime(f.created, now),
+            replaced: subjects.filter(o => o.state === 'superseded' && f.replaces === o.id).map(o => o.value ?? o.text)})),
+        saving: g.saving, ai: g.ai};
+    },
+    confirm() {
+      return {items: unsure.map(u => ({...u.card, reason: u.reason, confidence: u.item.confidence, confidenceLabel: CONF(u.item.confidence)}))};
+    },
+    settings() {
+      const month = today.slice(0, 7);
+      const rows = d.usage;
+      const sum = (xs, k) => xs.reduce((s, x) => s + (x[k] ?? 0), 0);
+      const todayRows = rows.filter(u => dayOf(u.created) === today), monthRows = rows.filter(u => dayOf(u.created).startsWith(month));
+      return {
+        account: {name: d.me.name, auth: d.demo ? 'デモ表示（ログインなし）' : 'Cloudflare Access', role: 'オーナー'},
+        ai: {global: d.aiGlobal, monthly: d.budget.monthly, daily: d.budget.daily},
+        usage: {today: sum(todayRows, 'cost_usd'), month: sum(monthRows, 'cost_usd'),
+          remainingMonth: Math.max(0, d.budget.monthly - sum(monthRows, 'cost_usd')), remainingToday: Math.max(0, d.budget.daily - sum(todayRows, 'cost_usd')),
+          callsToday: todayRows.length, callsMonth: monthRows.length,
+          tokens: {input: sum(monthRows, 'input_tokens'), cached: sum(monthRows, 'cached_tokens'), output: sum(monthRows, 'output_tokens')},
+          byGroup: d.groups.map(g => { const xs = monthRows.filter(u => u.conversation_id === g.id);
+            return {name: g.name, calls: xs.length, cost: sum(xs, 'cost_usd')}; })},
+        groups: d.groups.map(g => ({id: g.id, name: g.name, saving: g.saving, ai: g.ai,
+          lastAnalyzed: g.lastAnalyzed ? relTime(g.lastAnalyzed, now) : '未解析', pending: g.pending,
+          error: g.error && {label: ERRORS[g.error.code] ?? 'エラー', at: relTime(g.error.at, now), retried: !!g.error.retried}})),
+        retentionDays: d.retentionDays
+      };
+    }
+  };
+
+  // 根拠の発言: 送信取消済みは本文を出さず件数だけ、保存期間を過ぎた・消えた発言も件数だけ返す。
+  function evidenceOf(type, id, conv) {
+    const mids = d.evidence.filter(e => e.item_type === type && e.item_id === id).map(e => e.mid);
+    const limit = now - d.retentionDays * DAY;
+    const shown = [], hidden = {withdrawn: 0, expired: 0};
+    for (const mid of mids) {
+      const m = d.messages.find(x => x.mid === mid && x.conversation_id === conv);
+      if (!m || m.sent < limit) hidden.expired++;
+      else if (m.withdrawn || m.body == null) hidden.withdrawn++;
+      else shown.push({who: person(conv, m.sender), mine: m.sender === me, body: m.body, at: relTime(m.sent, now), sent: m.sent});
+    }
+    return {messages: shown.sort((a, b) => a.sent - b.sent).map(({sent, ...m}) => m), hidden};
+  }
+
+  function historyText(r, conv) {
+    let diff = {};
+    try { diff = JSON.parse(r.diff || '{}'); } catch {}
+    if (r.op === 'create') return `タスクとして記録（担当 ${person(conv, diff.assignee)}）`;
+    if (r.op === 'complete') return diff.event ? `${EVENT_LABEL[diff.event] ?? '完了'}で完了扱いに` : '完了';
+    if (r.op === 'cancel') return '取消';
+    const parts = [];
+    if (diff.event) parts.push(EVENT_LABEL[diff.event] ?? diff.event);
+    if (diff.due) parts.push(`期限を ${/^\d{4}-/.test(diff.due) ? md(diff.due) : `「${diff.due}」`} に変更`);
+    if (diff.assignee) parts.push(`担当を ${person(conv, diff.assignee)} に変更`);
+    if (diff.title) parts.push(`タスク名を「${diff.title}」に変更`);
+    return parts.join('・') || '更新';
+  }
+}
+
+const ERRORS = {provider_timeout: '前回の解析がタイムアウト（再試行済み）', budget: '予算の上限で解析を延期', stopped: '停止により解析を取り消し',
+  commit: '結果の保存に失敗', provider_exception: 'AI サービスの一時的なエラー'};
