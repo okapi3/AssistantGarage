@@ -26,6 +26,9 @@ export const SYSTEM_PROMPT = `あなたは会話記録を分析し、指定さ�
 - 依頼・質問・確認のお願いは request_ops に入れる。相手がまだ応じていない依頼は、commitment=false のタスクではなく request_ops に op=create で記録する（相手の返答待ちになる）。addressee は依頼された人。
 - open_requests にある依頼に相手が応じたら op=accept（作業を伴う依頼は同じ解析で task_ops に op=create を出し、request に依頼の key を入れる）、断ったら op=decline、質問・確認に答えたら op=answer、依頼者が取り下げたら op=cancel。target に依頼の key を指定する。
 - 引き受けたタスクの進み具合は task_ops の event で表す。着手=start、作業が終わった報告=work_done、依頼者への確認依頼=request_review、依頼者の承認=approve、差し戻し=reopen。変化が無ければ none。
+- 引き受けられた依頼は task_ops にだけ書き、同じ依頼を request_ops に重ねない。request_ops は、相手がまだ応じていない依頼と、open_requests への応答だけに使う。
+- その場で対応が終わった依頼（「変更しました」「送りました」）は、新しいタスクにしない。結果は facts や要約に残す。
+- 返答を約束した人（「確認して折り返します」）は、balls で reply にする。
 - すべての結果に、根拠となる ref を evidence として 1 つ以上付ける。
 - 文章は簡潔な日本語。要約は事実のみで推測を書かない。`;
 

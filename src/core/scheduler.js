@@ -98,7 +98,8 @@ async function analyze(ctx, target) {
     const {results: requests} = await q(`SELECT key,title,requester,addressee,kind,status FROM requests
       WHERE conversation_id=? AND status IN ('received','awaiting_reply') ORDER BY updated DESC LIMIT 30`, conversation).all();
     const {results: tasks} = await q(`SELECT key,title,assignee,requester,due_date,due_text,stage FROM tasks
-      WHERE conversation_id=? AND status='open' ORDER BY updated DESC LIMIT 30`, conversation).all();
+      WHERE conversation_id=? AND (status='open' OR (status='done' AND stage IN ('work_done','awaiting_review')))
+      ORDER BY updated DESC LIMIT 30`, conversation).all();
     const {results: facts} = await q(`SELECT s.key,s.kind,s.label,
         (SELECT coalesce(value,text) FROM facts f WHERE f.subject_id=s.id AND f.status='active' AND f.state='confirmed' ORDER BY f.id DESC LIMIT 1) AS current,
         (SELECT coalesce(value,text) FROM facts f WHERE f.subject_id=s.id AND f.status='active' AND f.state='proposed' ORDER BY f.id DESC LIMIT 1) AS proposed
