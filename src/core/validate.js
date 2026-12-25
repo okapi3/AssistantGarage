@@ -69,6 +69,13 @@ export function validateAnalysis(out, ctx) {
     const task = {op, target: null, title: text(t.title, 120), assignee: alias(t.assignee), requester: alias(t.requester),
       dueDate: date, dueText: text(due.text, 60), certainty, commitment: t.commitment !== false, confidence: c,
       needsConfirmation: unsure || t.commitment === false || dueUnclear, evidence: ev};
+    task.strength = oneOf(t.strength, ['firm', 'conditional', 'tentative', 'social'], 'firm');
+    // 社交辞令はタスクにしない。件数だけ数える。
+    if (op === 'create' && task.strength === 'social') { result.social = (result.social ?? 0) + 1; continue; }
+    task.triggerText = task.strength === 'conditional' ? text(t.trigger, 80) : null;
+    // 条件付きの約束は、条件が分かれば期限が無いことだけでは要確認にしない。条件が分からなければ要確認。
+    if (task.triggerText) task.needsConfirmation = unsure || t.commitment === false;
+    if (task.strength === 'tentative' || (task.strength === 'conditional' && !task.triggerText)) task.needsConfirmation = true;
     if (op === 'create' && !task.title) { drop(); continue; }
     task.event = oneOf(t.event, EVENTS, 'none');
     task.request = (ctx.openRequests ?? []).some(r => r.key === t.request) ? t.request : null;

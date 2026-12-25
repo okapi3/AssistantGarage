@@ -1,3 +1,4 @@
+import {commitStrength} from './commitments.js';
 import {createProvider} from '../ai/provider.js';
 import * as budget from '../budget/budget.js';
 import {hashId} from './privacy.js';
@@ -163,6 +164,7 @@ async function analyze(ctx, target) {
           ...accounting,
           ...deriveBalls(ctx, target, job),
           q(`UPDATE analysis_jobs SET status='done',finished=?,error_code=NULL WHERE id=?`, now, job),
+          ...commitStrength(ctx, target, v),
           unlock
         ]);
         return {conversation, job, status: 'done', dropped: v.dropped, suspicious: v.suspicious.length};

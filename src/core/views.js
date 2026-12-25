@@ -22,7 +22,8 @@ export function taskFor(me, task) {
   const role = task.assignee === me
     ? (!task.requester || task.requester === me ? 'accepted_by_me' : 'requested_to_me')
     : task.requester === me ? 'requested_by_me' : 'others';
-  const promise = task.commitment ? (task.due_date || task.dueDate ? 'with_deadline' : 'without_deadline') : null;
+  const promise = !task.commitment ? null : task.trigger_text || task.triggerText ? 'conditional'
+    : task.due_date || task.dueDate ? 'with_deadline' : 'without_deadline';
   return {role, promise};
 }
 

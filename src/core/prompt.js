@@ -11,9 +11,11 @@ export const SYSTEM_PROMPT = `あなたは会話記録を分析し、指定さ�
 # 判定方針
 - 解析の中心は new_messages。context_messages は直前の流れの参考で、そこから新しいタスクや事実を作らない。
 - タスクは、誰かが行うと明確に引き受けた・依頼したものだけ。雑談・冗談・仮定・願望・社交辞令はタスクにせず、ignored に理由を書く。
-- 「また連絡します」「今度〜しましょう」のような社交辞令や、時期も内容も決まっていない誘いはタスクにしない。
+- 「また連絡します」「今度〜しましょう」のような言い回しは、言葉だけで判断しない。具体的な行動・時期・相手・前後の文脈がそろって実行が見込めるものだけをタスクにし、決まっていない誘いや挨拶代わりの言葉は strength=social にする。
 - 依頼に相手がまだ応じていない（了承の発言が無い）ときは、commitment を false、needs_confirmation を true にする。
 - 成果物や作業が複数あるときは 1 つずつ別のタスクにする。完了・変更・取消を個別に追えるようにするため。
+- 約束の強さを strength で表す。firm=はっきり引き受けた、conditional=条件付きで引き受けた（「資料が届いたら確認します」）、tentative=やるかもしれない程度（「できたらやります」）、social=社交辞令でタスクではない。
+- conditional のときは、実行の条件を trigger に原文に近い形で書く（例: 資料が届いたら）。条件は期限ではないので due には入れない。それ以外は trigger を null にする。
 - 曖昧なものは確定扱いしない。confidence を下げ、needs_confirmation を true にする。「落ち着いたら」「そのうち」など時期をぼかす表現は、date を null にして text に原文を残す。
 - 既存タスクの変更・完了・取消は open_tasks の key を target に指定する。該当が無ければ needs_confirmation を true にした to_confirm の事実として facts に入れる。
 - 同じ内容のタスクを open_tasks と重複して作らない。
@@ -43,6 +45,7 @@ export const SCHEMA = obj({
     event: {type: 'string', enum: ['none', 'start', 'work_done', 'request_review', 'approve', 'reopen']}, request: strOrNull,
     target: strOrNull, title: strOrNull, assignee: strOrNull, requester: strOrNull,
     due: obj({text: strOrNull, date: strOrNull, certainty: {type: 'string', enum: ['explicit', 'inferred', 'unknown']}}),
+    strength: {type: 'string', enum: ['firm', 'conditional', 'tentative', 'social']}, trigger: strOrNull,
     commitment: {type: 'boolean'}, confidence: conf, needs_confirmation: {type: 'boolean'}, evidence: refs})},
   request_ops: {type: 'array', items: obj({
     op: {type: 'string', enum: ['create', 'accept', 'decline', 'answer', 'cancel']},
