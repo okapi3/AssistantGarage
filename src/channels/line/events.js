@@ -1,4 +1,5 @@
 import {isAdmin} from '../../core/admin.js';
+import {restoreFacts} from '../../core/facts.js';
 const ttl = 7 * 86400000;
 // 発言時刻以前の最新の制御。同時刻なら停止を優先し、制御が無ければ保存中とみなす。
 const saving = `coalesce((SELECT action FROM control c WHERE c.gid=room.gid AND c.at<=?
@@ -35,7 +36,8 @@ export async function statements(env, e, now) {
       ...analyzed.map(([type,table]) => q(
         `UPDATE ${table} SET status='invalidated',updated=? WHERE status!='invalidated' AND id IN (
            SELECT item_id FROM evidence WHERE item_type=? AND conversation_id=${conversation} AND mid=?)`,
-        now,type,g,id))];
+        now,type,g,id)),
+      ...restoreFacts(db,now)];
   }
   if(e.type !== 'message' || m?.type !== 'text' || !m.id || typeof m.text !== 'string') return [];
   const control = action => q(`INSERT OR IGNORE INTO control(gid,mid,at,action)

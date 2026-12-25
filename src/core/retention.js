@@ -19,6 +19,7 @@ export function purge(db,now,full=true) {
           open[table],now-90*day,open[table],now-30*day)),
     ...items.map(([type,table]) => q(
       `DELETE FROM evidence WHERE item_type=? AND NOT EXISTS (SELECT 1 FROM ${table} WHERE id=evidence.item_id)`,type)),
+    q(`DELETE FROM fact_subjects WHERE updated<=? AND NOT EXISTS (SELECT 1 FROM facts WHERE subject_id=fact_subjects.id)`,now-30*day),
     q(`DELETE FROM analysis_commits WHERE job_id IN (SELECT id FROM analysis_jobs WHERE status IN ('done','failed') AND created<=?)`,now-30*day),
     q(`DELETE FROM analysis_jobs WHERE status IN ('done','failed') AND created<=?`,now-30*day),
     q('DELETE FROM ai_usage WHERE created<=?',now-400*day)

@@ -10,6 +10,23 @@ const confidence = v => typeof v === 'number' && Number.isFinite(v) ? Math.min(1
 const isDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) &&
   !Number.isNaN(Date.parse(v + 'T00:00:00Z')) && new Date(v + 'T00:00:00Z').toISOString().startsWith(v);
 
+// 版で管理する事実の種類。決定・未決・要確認は従来どおり追加だけ。
+export const VERSIONED = ['schedule', 'deadline', 'amount', 'place'];
+const norm = s => String(s ?? '').replace(/\s+/g, '').toLowerCase();
+// 確定の変更だけが現在値を置き換える。対象が分からない確定・却下は要確認に、確信の低い確定は提案に倒す。
+function versioned(f, fact, openFacts) {
+  const op = oneOf(f.op, ['assert', 'propose', 'confirm', 'reject', 'withdraw'], 'assert');
+  const label = text(f.label, 80) ?? fact.text.slice(0, 80);
+  let target = openFacts.some(s => s.key === f.target) ? f.target : null;
+  if (!target && (op === 'assert' || op === 'propose'))
+    target = openFacts.find(s => s.kind === fact.kind && norm(s.label) === norm(label))?.key ?? null;
+  if (!target && op !== 'assert' && op !== 'propose')
+    return {...fact, kind: 'to_confirm', needs_confirmation: true, confidence: Math.min(fact.confidence, LOW_CONFIDENCE),
+      op: 'assert', target: null, label: null};
+  const changes = target && (op === 'assert' || op === 'confirm');
+  return {...fact, label, target, op: changes ? (fact.needs_confirmation ? 'propose' : 'confirm') : op};
+}
+
 export function validateAnalysis(out, ctx) {
   const {refs, aliases, openKeys} = ctx;
   const result = {summary: null, balls: [], tasks: [], requests: [], facts: [], ignored: [], suspicious: [], dropped: 0};
@@ -62,8 +79,9 @@ export function validateAnalysis(out, ctx) {
     const ev = evidence(f?.evidence), c = confidence(f?.confidence), body = text(f?.text, 200);
     if (!ev.length || c === null || !body) { drop(); continue; }
     const kind = oneOf(f.kind, ['schedule', 'deadline', 'amount', 'place', 'decision', 'undecided', 'to_confirm'], 'to_confirm');
-    result.facts.push({kind, text: body, value: text(f.value, 100), confidence: c,
-      needs_confirmation: f.needs_confirmation === true || c < LOW_CONFIDENCE || kind === 'to_confirm', evidence: ev});
+    const fact = {kind, text: body, value: text(f.value, 100), confidence: c,
+      needs_confirmation: f.needs_confirmation === true || c < LOW_CONFIDENCE || kind === 'to_confirm', evidence: ev};
+    result.facts.push(VERSIONED.includes(kind) ? versioned(f, fact, ctx.openFacts ?? []) : {...fact, op: 'assert', target: null, label: null});
   }
 
   for (const i of Array.isArray(out.ignored) ? out.ignored.slice(0, 60) : [])

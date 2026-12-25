@@ -17,6 +17,8 @@ export const SYSTEM_PROMPT = `あなたは会話記録を分析し、指定さ�
 - 曖昧なものは確定扱いしない。confidence を下げ、needs_confirmation を true にする。「落ち着いたら」「そのうち」など時期をぼかす表現は、date を null にして text に原文を残す。
 - 既存タスクの変更・完了・取消は open_tasks の key を target に指定する。該当が無ければ needs_confirmation を true にした to_confirm の事実として facts に入れる。
 - 同じ内容のタスクを open_tasks と重複して作らない。
+- 日程・期限・金額・場所の事実は版で管理する。open_facts にある対象は key を target に指定する。変更が確定したら op=confirm（value に新しい値）、変更の提案・打診だけなら op=propose、提案が断られたら op=reject、取り下げられたら op=withdraw。新しい対象は op=assert、target=null、label に対象名（例: 懇親会の予約時刻）を書く。
+- 確定と提案を区別する。「〜に変更できますか？」は提案、「変更しました」「それでお願いします」は確定。決定事項・未決事項・要確認は op=assert でよい。
 - 日付は now と各発言の at（曜日付き、日本時間）を基準に解釈する。一意に決まらなければ date を null にし、text に原文の表現を残す。
 - ボールは「次に誰が何をすべきか」で判定する。kind: reply=返答が必要, work=作業が必要, none=対応不要, unclear=判断保留。
 - すべての結果に、根拠となる ref を evidence として 1 つ以上付ける。
@@ -40,6 +42,7 @@ export const SCHEMA = obj({
     commitment: {type: 'boolean'}, confidence: conf, needs_confirmation: {type: 'boolean'}, evidence: refs})},
   facts: {type: 'array', items: obj({
     kind: {type: 'string', enum: ['schedule', 'deadline', 'amount', 'place', 'decision', 'undecided', 'to_confirm']},
+    op: {type: 'string', enum: ['assert', 'propose', 'confirm', 'reject', 'withdraw']}, target: strOrNull, label: strOrNull,
     text: str, value: strOrNull, confidence: conf, needs_confirmation: {type: 'boolean'}, evidence: refs})},
   ignored: {type: 'array', items: obj({ref: str,
     reason: {type: 'string', enum: ['small_talk', 'joke', 'greeting', 'hypothetical', 'other']}})},
@@ -59,6 +62,7 @@ const parse = s => { try { return JSON.parse(s); } catch { return []; } };
 // 送信者は仮名、発言は送信内だけの ref、本文はマスキング済み。チャネルの ID は入力に含めない。
 export function buildRequest({
   now, messages, context, summary,
+  facts = [],
   tasks,
   aliasOf, maxChars = 16000
 }) {
@@ -73,6 +77,8 @@ export function buildRequest({
       decided: parse(summary.decided).map(mask), unresolved: parse(summary.unresolved).map(mask)} : null,
     open_tasks: tasks.map(t => ({key: t.key, title: mask(t.title), assignee: t.assignee, requester: t.requester,
       due: t.due_date || t.due_text || null})),
+    open_facts: facts.map(f => ({key: f.key, kind: f.kind, label: mask(f.label),
+      current: f.current == null ? null : mask(f.current), proposed: f.proposed == null ? null : mask(f.proposed)})),
     context_messages: context.map((r, i) => line(r, 'c' + (i + 1))),
     new_messages: messages.map((r, i) => line(r, 'm' + (i + 1)))
   };

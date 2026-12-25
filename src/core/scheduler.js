@@ -1,6 +1,7 @@
 import {createProvider} from '../ai/provider.js';
 import * as budget from '../budget/budget.js';
 import {hashId} from './privacy.js';
+import {restoreFacts} from './facts.js';
 import {buildRequest} from './prompt.js';
 import {validateAnalysis} from './validate.js';
 
@@ -94,9 +95,15 @@ async function analyze(ctx, target) {
       WHERE conversation_id=? AND status='active' ORDER BY id DESC LIMIT 1`, conversation).first();
     const {results: tasks} = await q(`SELECT key,title,assignee,requester,due_date,due_text FROM tasks
       WHERE conversation_id=? AND status='open' ORDER BY updated DESC LIMIT 30`, conversation).all();
+    const {results: facts} = await q(`SELECT s.key,s.kind,s.label,
+        (SELECT coalesce(value,text) FROM facts f WHERE f.subject_id=s.id AND f.status='active' AND f.state='confirmed' ORDER BY f.id DESC LIMIT 1) AS current,
+        (SELECT coalesce(value,text) FROM facts f WHERE f.subject_id=s.id AND f.status='active' AND f.state='proposed' ORDER BY f.id DESC LIMIT 1) AS proposed
+      FROM fact_subjects s WHERE s.conversation_id=? AND EXISTS (SELECT 1 FROM facts f WHERE f.subject_id=s.id
+        AND f.status='active' AND f.state IN ('confirmed','proposed')) ORDER BY s.updated DESC LIMIT 30`, conversation).all();
     const aliasOf = await aliases(ctx, conversation, [...context, ...messages]);
     const req = buildRequest({
       now, messages, context, summary,
+      facts,
       tasks,
       aliasOf, maxChars: Number(env.AI_MAX_INPUT_CHARS) || 16000
     });
@@ -133,16 +140,19 @@ async function analyze(ctx, target) {
     if (res.status === 'ok') {
       const v = validateAnalysis(res.data, {
         refs: req.refs, aliases: new Set(req.input.participants),
+        openFacts: facts,
         openKeys: new Set(tasks.map(t => t.key))
       });
       const {n} = await q(`SELECT coalesce(max(CAST(substr(key,2) AS INTEGER)),0) AS n FROM tasks WHERE conversation_id=?`, conversation).first();
+      const {n: nf} = await q(`SELECT coalesce(max(CAST(substr(key,2) AS INTEGER)),0) AS n FROM fact_subjects WHERE conversation_id=?`, conversation).first();
       try {
         await db.batch([
           q('INSERT INTO analysis_commits(job_id) VALUES(?)', job),
           ...commitSummary(ctx, target, job, v, req.refs),
-          ...commitFacts(ctx, target, job, v, req.refs),
+          ...commitFacts(ctx, target, job, v, req.refs, nf),
           ...commitTasks(ctx, target, job, v, req.refs, tasks, n),
           ...invalidateWithdrawn(ctx, target),
+          ...restoreFacts(db, now),
           ...accounting,
           q(`UPDATE analysis_jobs SET status='done',finished=?,error_code=NULL WHERE id=?`, now, job),
           unlock
@@ -212,13 +222,51 @@ function commitSummary({db, now}, {conversation}, job, v, refs) {
   return out;
 }
 
-function commitFacts({db, now}, {conversation}, job, v, refs) {
+// 事実は版で残す。確定の変更は同じ対象の確定版を superseded にし（置き換えた版を superseded_by に記録）、
+// 提案は現在値を変えない。却下・取り下げは未確定の提案だけを閉じる。
+function commitFacts({db, now}, {conversation}, job, v, refs, lastKey) {
   const q = (sql, ...a) => db.prepare(sql).bind(...a);
   const evidence = evidenceOf(db, conversation, refs);
-  return v.facts.flatMap((f, i) => [
-    q(`INSERT INTO facts(conversation_id,job_id,seq,kind,text,value,confidence,needs_confirmation,created,updated)
-      VALUES(?,?,?,?,?,?,?,?,?,?)`, conversation, job, i, f.kind, f.text, f.value, f.confidence, f.needs_confirmation ? 1 : 0, now, now),
-    ...evidence('fact', 'facts', 'job_id=? AND seq=?', [job, i], f.evidence)]);
+  const subject = `(SELECT id FROM fact_subjects WHERE conversation_id=? AND key=?)`;
+  const out = [];
+  let n = lastKey;
+  const made = new Map();
+  v.facts.forEach((f0, i) => {
+    let f = f0, key = f.target;
+    // 同じ解析の中で先に作った対象と同名なら、その対象の版として扱う。
+    const sig = f.kind + '|' + norm(f.label);
+    if (f.label && !key && made.has(sig)) {
+      key = made.get(sig);
+      if (f.op === 'assert') f = {...f, op: f.needs_confirmation ? 'propose' : 'confirm'};
+    }
+    if (f.label && !key) {
+      key = 'F' + ++n;
+      made.set(sig, key);
+      out.push(q(`INSERT INTO fact_subjects(conversation_id,key,kind,label,created,updated) VALUES(?,?,?,?,?,?)`,
+        conversation, key, f.kind, f.label, now, now));
+    }
+    if (f.op === 'reject' || f.op === 'withdraw') {
+      out.push(q(`UPDATE facts SET state=?,updated=? WHERE subject_id=${subject} AND status='active' AND state='proposed'`,
+        f.op === 'reject' ? 'rejected' : 'withdrawn', now, conversation, key));
+      return;
+    }
+    const sid = key ? subject : 'NULL', sidArgs = key ? [conversation, key] : [];
+    // 値を省いた確定は、直近の提案の値を採用する。
+    out.push(q(`INSERT INTO facts(conversation_id,job_id,seq,kind,text,value,confidence,needs_confirmation,subject_id,state,created,updated)
+      SELECT ?,?,?,?,?,coalesce(?,(SELECT value FROM facts WHERE subject_id=${sid} AND status='active' AND state='proposed' ORDER BY id DESC LIMIT 1)),
+        ?,?,${sid},?,?,?`,
+      conversation, job, i, f.kind, f.text, f.value, ...sidArgs, f.confidence, f.needs_confirmation ? 1 : 0, ...sidArgs,
+      f.op === 'propose' ? 'proposed' : 'confirmed', now, now),
+    ...evidence('fact', 'facts', 'job_id=? AND seq=?', [job, i], f.evidence));
+    if (key && f.op === 'confirm') out.push(
+      q(`UPDATE facts SET state='superseded',superseded_by=(SELECT id FROM facts WHERE job_id=? AND seq=?),updated=?
+        WHERE subject_id=${subject} AND status='active' AND state='confirmed' AND NOT (job_id=? AND seq=?)`,
+        job, i, now, conversation, key, job, i),
+      q(`UPDATE facts SET state='superseded',updated=? WHERE subject_id=${subject} AND status='active' AND state='proposed'`,
+        now, conversation, key));
+    if (key) out.push(q(`UPDATE fact_subjects SET updated=? WHERE conversation_id=? AND key=?`, now, conversation, key));
+  });
+  return out;
 }
 
 // 作成したタスクの key は t.key に記録する（後続の処理が参照する）。
