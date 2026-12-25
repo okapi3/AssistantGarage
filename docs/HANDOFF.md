@@ -25,11 +25,11 @@
 | 項目 | 値 |
 | --- | --- |
 | D1 | `asista-test`（ID `ebe7acee-ecea-4423-9a77-4a501380ef9a`、APAC）。`0001.sql`〜`0006.sql` 適用済み（0004〜0006 は 2026-12-25 14:54:36 UTC） |
-| Worker | `assistant-garage-test`、現行バージョン ID `f9e519ab-dbb3-4566-b9c9-d3b3f9f113de`（2026-12-26 00:06 JST、main `fec670d`、v0.3.1。AI は無効のまま）。前の版は `5f41fb59-b59c-493f-8076-5901bbe917e9`（2026-12-25 23:54、v0.3.0） |
+| Worker | `assistant-garage-test`、現行バージョン ID `920dc1fe-16e8-4a75-92ea-1fef54450255`（2026-12-26 00:24 JST、main `58fae8a`、v0.3.2、`AI_ENABLED="true"`）。前の版は `f9e519ab-dbb3-4566-b9c9-d3b3f9f113de`（00:06、v0.3.1） |
 | Cron | `*/5 * * * *`（清掃と解析。重い清掃は毎時 15 分のみ） |
 | Webhook URL | `https://assistant-garage-test.okapi-community.workers.dev/line/webhook` |
 | 秘密値（名前のみ） | `LINE_CHANNEL_SECRET`・`ADMIN_USER_IDS`・`OPENAI_API_KEY`・`ID_HASH_KEY` 登録済み。`PAIR_CODE` 削除済み。`ID_HASH_KEY` は 2026-12-25 にユーザーの明示指示でエージェントが `openssl rand -hex 32` をパイプで登録（値は画面・ファイルに出していない。一度決めたら変えない） |
-| AI の状態 | `AI_ENABLED="false"`、`ai_settings.enabled='0'`、会話 1 件の `ai_enabled=0`。解析ジョブ・使用量・参加者の行は 0 件 |
+| AI の状態 | 2026-12-26 00:24 JST に `ai_settings.enabled='1'` に変更（変更前の復元ポイント `000000a7-00000000-0000514c-697ed929e46cec131d5b1d3a8cd3c977`、15:24:20 UTC）。上限は月 $3・日 $0.2 のまま。会話 1 件は `ai_enabled=0`（管理者の `/asista ai on` 待ち）。保存済みの発言 6 件はすべて解析対象外（`job=0`）。解析ジョブ・使用量は 0 件 |
 | 検証用の版 | v0.2 系の `f9ebf998-…`・`71d7c69c-…`・`eefae479-…`、v0.3.0 の `46255d24-…`（修正前）・`7f304cb1-…`（修正後）。いずれも本番に配信していない、D1 なし。トークンは削除済みで、利用期限（遅いもので 2026-12-26 02:05 頃）後は 410 を返す |
 
 v0.3.0 反映時のバックアップ（2026-12-25）:
