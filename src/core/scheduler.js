@@ -29,6 +29,11 @@ export async function runAnalysis(env, now, deps = {}) {
   await db.prepare(`UPDATE memory SET job=0 WHERE job IS NULL AND (?=0 OR gid NOT IN (
       SELECT external_key FROM conversations WHERE channel='line' AND ai_enabled=1 AND mode!='paused')
       OR gid IN (SELECT gid FROM room WHERE stopped IS NOT NULL))`).bind(on ? 1 : 0).run();
+  // 解析してはいけない会話の再試行待ちジョブは取り消し、その発言も後から送らない（再開しても実行しない）。
+  const stale = `status='retry' AND (?=0 OR conversation_id NOT IN (SELECT c.id FROM conversations c WHERE ${eligible}))`;
+  await db.batch([
+    db.prepare(`UPDATE memory SET job=0 WHERE job IN (SELECT id FROM analysis_jobs WHERE ${stale})`).bind(on ? 1 : 0, now),
+    db.prepare(`UPDATE analysis_jobs SET status='failed',error_code='stopped',finished=? WHERE ${stale}`).bind(now, on ? 1 : 0, now)]);
   if (!on) return {skipped: 'disabled'};
   const provider = deps.provider ?? createProvider(env);
   if (!provider) return {skipped: 'no_provider'};
@@ -143,6 +148,15 @@ async function analyze(ctx, target) {
         job, conversation, provider.name, String(res.model || model).slice(0, 60), u?.input ?? 0, u?.cachedInput ?? 0,
         u?.cacheWrite ?? 0, u?.output ?? 0, u?.reasoning ?? 0, actual, u ? 0 : 1, res.status, now),
       ...budget.settle(db, taken, estimate, actual)];
+
+    // 解析中に停止されたら、費用だけ精算して結果は保存しない。対象の発言も後から送らない。
+    const still = await q(`SELECT 1 FROM conversations c WHERE c.id=? AND ${eligible}
+      AND EXISTS (SELECT 1 FROM ai_settings WHERE key='enabled' AND value='1')`, conversation, now).first();
+    if (!still) {
+      await db.batch([...accounting, q(`UPDATE memory SET job=0 WHERE gid=? AND job=?`, target.gid, job),
+        q(`UPDATE analysis_jobs SET status='failed',error_code='stopped',finished=? WHERE id=?`, now, job), unlock]);
+      return {conversation, job, status: 'stopped'};
+    }
 
     if (res.status === 'ok') {
       const v = validateAnalysis(res.data, {

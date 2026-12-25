@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture} from '../local.mjs';
 import worker from '../src/worker.js';
+import {readdirSync,readFileSync} from 'node:fs';
 import {fixClock} from './helpers.mjs';
 fixClock();
 test('署名・接続確認・公開読み取り不可',async()=>{
@@ -102,4 +103,22 @@ test('不正な形のイベントは無視',async()=>{
 });
 test('DBエラーは成功扱いにしない',async()=>{
  const {env,start,send}=fixture();env.DB.batch=()=>{throw Error()};assert.equal(await send([start]),503);
+});
+test('新しい会話は AI 無効で始まり、全体スイッチが有効でも管理者の /asista ai on までは解析対象外。他のグループは保存しない',async()=>{
+ const {start,msg,send,rows,sql,env}=fixture();
+ env.AI_ENABLED='true';
+ sql.exec(`UPDATE ai_settings SET value='1' WHERE key='enabled'`);
+ assert.equal(await send([start,msg(2,'有効化前'),msg(3,'/asista ai on'),msg(4,'一般の参加者の on の後'),
+   msg(5,'/asista ai on','other','admin'),msg(6,'他のグループ','other')]),200);
+ assert.deepEqual(sql.prepare('SELECT external_key,ai_enabled FROM conversations').all().map(r=>[r.external_key,r.ai_enabled]),[['test',0]]);
+ assert.deepEqual(rows().map(r=>[r.body,r.job]),[['有効化前',0],['一般の参加者の on の後',0]]);
+ assert.equal(await send([msg(7,'/asista ai on','test','admin'),msg(8,'有効化後')]),200);
+ assert.equal(sql.prepare('SELECT ai_enabled FROM conversations').get().ai_enabled,1);
+ assert.deepEqual(rows().map(r=>[r.body,r.job]),[['有効化前',0],['一般の参加者の on の後',0],['有効化後',null]]);
+});
+test('外部への送信先は OpenAI の API だけ（LINE への返信・通知のコードを持たない）',()=>{
+ const files=readdirSync('src',{recursive:true}).filter(f=>f.endsWith('.js'));
+ const urls=files.flatMap(f=>readFileSync('src/'+f,'utf8').match(/https?:\/\/[^\s'"`)]+/g)??[]);
+ assert.deepEqual([...new Set(urls)],['https://api.openai.com/v1/responses']);
+ for(const f of files) assert.doesNotMatch(readFileSync('src/'+f,'utf8'),/api\.line\.me|api-data\.line\.me|replyToken/,f);
 });
