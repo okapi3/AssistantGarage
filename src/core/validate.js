@@ -79,6 +79,8 @@ export function validateAnalysis(out, ctx) {
     if (op === 'create' && !task.title) { drop(); continue; }
     task.event = oneOf(t.event, EVENTS, 'none');
     task.request = (ctx.openRequests ?? []).some(r => r.key === t.request) ? t.request : null;
+    // 引き受けの有無（commitment）は作成のときだけの判断。変更・完了・取消では要確認の理由にしない。
+    if (op !== 'create' && t.commitment === false) task.needsConfirmation = unsure || dueUnclear;
     // 相手がまだ応じていない依頼はタスクにせず、返答待ちの依頼として扱う。
     // 依頼のあとに相手が発言していれば（「できたら」「多分」など）返答済みなので、要確認のタスクとして残す。
     if (op === 'create' && !task.commitment && !task.request && !replied(refs, task)) { result.requests.push(requestOf(task, unsure)); continue; }
@@ -95,6 +97,9 @@ export function validateAnalysis(out, ctx) {
     const req = {op, target: null, title: text(r.title, 120), requester: alias(r.requester), addressee: alias(r.addressee),
       kind: oneOf(r.kind, ['task', 'question', 'confirmation'], 'task'), confidence: c,
       needsConfirmation: r.needs_confirmation === true || c < LOW_CONFIDENCE, evidence: ev};
+    // 同じ解析で引き受けたタスクがある相手への依頼・応答は、そのタスクと重複するので記録しない。
+    const taken = result.tasks.some(t => t.op === 'create' && t.commitment && t.assignee && t.assignee === req.addressee);
+    if (taken && (op === 'create' || !r.target)) continue;
     if (op === 'create') { if (req.title) result.requests.push(req); else drop(); continue; }
     if (!(ctx.openRequests ?? []).some(x => x.key === r.target)) { toConfirm(r, ev, c); continue; }
     result.requests.push({...req, target: r.target});
