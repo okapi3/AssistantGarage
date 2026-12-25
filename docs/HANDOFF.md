@@ -8,14 +8,14 @@
 
 - v0.2.0（AI 会話解析の基盤）を [PR #2](https://github.com/okapi3/AssistantGarage/pull/2) で main にマージし、テスト環境へデプロイ済み。**本番の AI 解析は無効のまま**（本番 D1 の会話は外部 AI に一度も送っていない）。
 - 2026-12-25 夜、承認を得て架空データだけで実 API 検証を実施（68 件 × 3 回、238 回、$0.0658）。結果は [docs/eval/2026-12-25-real-api.md](eval/2026-12-25-real-api.md)。検証コードは `eval/`（[PR #3](https://github.com/okapi3/AssistantGarage/pull/3) でマージ済み）。
-- 続けて精度改善（未了承の依頼と時期をぼかす約束を要確認に、プロンプトに社交辞令・複数成果物の扱いを追記）をブランチ `feat/ai-accuracy-fixes` に実装し、再検証（68 件 × 1 回 + 不安定だった 13 件 × 2 回、111 回、$0.0232。累計 $0.0890 / 上限 $0.10）。結果は [docs/eval/2026-12-25-real-api-after.md](eval/2026-12-25-real-api-after.md)。**未 push・未デプロイ**（確認待ち）。
-- `npm run check`（テスト 106 件 = 既存 14・架空シナリオ 71・単体 21、デモ、Wrangler ビルド、Miniflare D1 での結合確認）が `feat/ai-accuracy-fixes` で通る（main は 103 件）。
+- 続けて精度改善（未了承の依頼と時期をぼかす約束を要確認に、プロンプトに社交辞令・複数成果物の扱いを追記）を実装し、再検証（68 件 × 1 回 + 不安定だった 13 件 × 2 回、111 回、$0.0232。累計 $0.0890 / 上限 $0.10）。結果は [docs/eval/2026-12-25-real-api-after.md](eval/2026-12-25-real-api-after.md)。[PR #4](https://github.com/okapi3/AssistantGarage/pull/4) でマージし、デプロイ済み（AI は無効のまま）。
+- `npm run check`（テスト 106 件 = 既存 14・架空シナリオ 71・単体 21、デモ、Wrangler ビルド、Miniflare D1 での結合確認）が main で通る。
 - Cloudflare テスト環境は okapi3@mac.com の個人アカウント。
 
 | 項目 | 値 |
 | --- | --- |
 | D1 | `asista-test`（ID `ebe7acee-ecea-4423-9a77-4a501380ef9a`、APAC）。`0001.sql`〜`0003.sql` 適用済み |
-| Worker | `assistant-garage-test`、現行バージョン ID `3e67686f-1f0e-450a-984e-9832356e7dfa`（2026-12-25 23:11 頃、main `f62cf84` を再デプロイ。中身は v0.2.0 のまま。検証用版のアップロード後に最新版を本番に揃えるため） |
+| Worker | `assistant-garage-test`、現行バージョン ID `6460f09e-4a8a-48d3-be7c-452f6445a462`（2026-12-25 23:13 頃、main `8b10af0` = 精度改善入り、AI は無効のまま） |
 | Cron | `*/5 * * * *`（清掃と解析。重い清掃は毎時 15 分のみ） |
 | Webhook URL | `https://assistant-garage-test.okapi-community.workers.dev/line/webhook` |
 | 秘密値（名前のみ） | `LINE_CHANNEL_SECRET`・`ADMIN_USER_IDS`・`OPENAI_API_KEY`・`ID_HASH_KEY` 登録済み。`PAIR_CODE` 削除済み。`ID_HASH_KEY` は 2026-12-25 にユーザーの明示指示でエージェントが `openssl rand -hex 32` をパイプで登録（値は画面・ファイルに出していない。一度決めたら変えない） |
@@ -51,7 +51,7 @@ LINE 側（MUSE 担当、設定済み）:
 
 ## 次の作業
 
-1. okapi: 改善後の報告（docs/eval/2026-12-25-real-api-after.md）を確認し、`feat/ai-accuracy-fixes` の push・PR・マージ・デプロイ（AI は無効のまま）を判断する。
+1. okapi: 改善後の報告（docs/eval/2026-12-25-real-api-after.md）を確認し、テストグループでの AI 有効化を判断する（下の 3）。
 2. 残る改善候補:
    - 日程・期限の事実が変更後も古いまま有効に残る（sched-01）。同じ対象の事実を置き換える仕組みを足す
    - 「来週」など日付が一意に決まらない期限で、了承済みでも要確認になることがある（who-01、colloq-04）。許容するか規則を緩めるか決める
