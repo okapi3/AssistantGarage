@@ -1,0 +1,72 @@
+// AI の出力は Structured Outputs でも信用せず、ここで業務ルールに合わせて正規化する。
+// 根拠の無い結果、存在しない参照、範囲外の値は捨てるか要確認に倒す。
+const LOW_CONFIDENCE = 0.6;
+const text = (v, n) => typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null;
+const list = (v, n, len) => Array.isArray(v) ? v.map(x => text(x, len)).filter(Boolean).slice(0, n) : [];
+const oneOf = (v, allowed, fallback) => allowed.includes(v) ? v : fallback;
+const confidence = v => typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : null;
+const isDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) &&
+  !Number.isNaN(Date.parse(v + 'T00:00:00Z')) && new Date(v + 'T00:00:00Z').toISOString().startsWith(v);
+
+export function validateAnalysis(out, {refs, aliases, openKeys}) {
+  const result = {summary: null, balls: [], tasks: [], facts: [], ignored: [], suspicious: [], dropped: 0};
+  if (!out || typeof out !== 'object') return {...result, dropped: 1};
+  const evidence = v => [...new Set(Array.isArray(v) ? v.filter(r => refs.has(r)) : [])].slice(0, 20);
+  const alias = v => aliases.has(v) ? v : null;
+  const drop = () => { result.dropped++; return null; };
+
+  const s = out.summary;
+  if (s && typeof s === 'object' && text(s.topic, 120)) {
+    const ev = evidence(s.evidence);
+    result.summary = {topic: text(s.topic, 120), situation: text(s.situation, 400) ?? '',
+      decided: list(s.decided, 10, 200), unresolved: list(s.unresolved, 10, 200),
+      evidence: ev.length ? ev : [...refs.keys()].filter(r => r.startsWith('m'))};
+  }
+
+  for (const b of Array.isArray(out.balls) ? out.balls.slice(0, 10) : []) {
+    const ev = evidence(b?.evidence), c = confidence(b?.confidence), about = text(b?.about, 200);
+    if (!ev.length || c === null || !about) { drop(); continue; }
+    let kind = oneOf(b.kind, ['reply', 'work', 'none', 'unclear'], 'unclear');
+    const holder = alias(b.holder);
+    if ((kind === 'reply' || kind === 'work') && (!holder || c < LOW_CONFIDENCE)) kind = 'unclear';
+    result.balls.push({holder, kind, about, confidence: c, evidence: ev});
+  }
+
+  const toConfirm = (t, ev, c) => result.facts.push({kind: 'to_confirm',
+    text: text(t.title, 120) ?? '既存タスクへの変更（対象不明）', value: null,
+    confidence: Math.min(c, LOW_CONFIDENCE), needs_confirmation: true, evidence: ev});
+  for (const t of Array.isArray(out.task_ops) ? out.task_ops.slice(0, 20) : []) {
+    const ev = evidence(t?.evidence), c = confidence(t?.confidence);
+    if (!ev.length || c === null) { drop(); continue; }
+    const op = oneOf(t.op, ['create', 'update', 'complete', 'cancel'], null);
+    if (!op) { drop(); continue; }
+    const due = t.due && typeof t.due === 'object' ? t.due : {};
+    const date = isDate(due.date) ? due.date : null;
+    const certainty = date ? oneOf(due.certainty, ['explicit', 'inferred'], 'inferred') : 'unknown';
+    const task = {op, target: null, title: text(t.title, 120), assignee: alias(t.assignee), requester: alias(t.requester),
+      dueDate: date, dueText: text(due.text, 60), certainty, commitment: t.commitment !== false, confidence: c,
+      needsConfirmation: t.needs_confirmation === true || c < LOW_CONFIDENCE ||
+        (!date && !!text(due.text, 60)) || (op === 'create' && !alias(t.assignee)), evidence: ev};
+    if (op === 'create') { if (!task.title) { drop(); continue; } result.tasks.push(task); continue; }
+    if (!openKeys.has(t.target)) { toConfirm(t, ev, c); continue; }
+    result.tasks.push({...task, target: t.target});
+  }
+
+  for (const f of Array.isArray(out.facts) ? out.facts.slice(0, 20) : []) {
+    const ev = evidence(f?.evidence), c = confidence(f?.confidence), body = text(f?.text, 200);
+    if (!ev.length || c === null || !body) { drop(); continue; }
+    const kind = oneOf(f.kind, ['schedule', 'deadline', 'amount', 'place', 'decision', 'undecided', 'to_confirm'], 'to_confirm');
+    result.facts.push({kind, text: body, value: text(f.value, 100), confidence: c,
+      needs_confirmation: f.needs_confirmation === true || c < LOW_CONFIDENCE || kind === 'to_confirm', evidence: ev});
+  }
+
+  for (const i of Array.isArray(out.ignored) ? out.ignored.slice(0, 60) : [])
+    if (refs.has(i?.ref)) result.ignored.push({ref: i.ref,
+      reason: oneOf(i.reason, ['small_talk', 'joke', 'greeting', 'hypothetical', 'other'], 'other')});
+  result.suspicious = evidence(out.suspicious_instructions);
+  // 指示文と判定された発言だけを根拠にする結果は採用しない。
+  const suspicious = new Set(result.suspicious);
+  const clean = items => items.filter(x => x.evidence.some(r => !suspicious.has(r)) || (result.dropped++, false));
+  result.balls = clean(result.balls); result.tasks = clean(result.tasks); result.facts = clean(result.facts);
+  return result;
+}

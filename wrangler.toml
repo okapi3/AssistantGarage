@@ -2,7 +2,16 @@ name = "assistant-garage-test"
 main = "src/worker.js"
 compatibility_date = "2026-01-01"
 [triggers]
-crons = ["17 * * * *"]
+# 5 分ごとに解析対象を確認する。保持期間の掃除のうち重い処理は毎時 15 分だけ。
+crons = ["*/5 * * * *"]
+[vars]
+# AI 解析の全体スイッチ。"true" かつ D1 の ai_settings.enabled='1' のときだけ外部 AI を呼ぶ。
+AI_ENABLED = "false"
+AI_PROVIDER = "openai"
+AI_MODEL = "gpt-6-luna"
+AI_EFFORT = "low"
+AI_MAX_OUTPUT_TOKENS = "2000"
+AI_MAX_INPUT_CHARS = "16000"
 [[d1_databases]]
 binding = "DB"
 database_name = "asista-test"

@@ -6,3 +6,7 @@ LINE_CHANNEL_SECRET=dummy-local-secret
 PAIR_CODE=
 # 再開（/asista start）できる LINE ユーザー ID。カンマ区切り。未設定なら誰も再開できない。
 ADMIN_USER_IDS=
+# 送信者 ID を仮名化する HMAC 鍵。openssl rand -hex 32 で生成する。本番と同じ値を使わない。
+ID_HASH_KEY=
+# OpenAI API キー。ローカルでは空のままにする（空なら外部 AI は呼ばれない）。
+OPENAI_API_KEY=

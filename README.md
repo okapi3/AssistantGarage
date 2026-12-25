@@ -1,6 +1,6 @@
-# AssistantGarage v0.1.1 ｜ アシさん（Asista）
+# AssistantGarage v0.2.0 ｜ アシさん（Asista）
 
-LINE のテストグループ 1 室でテキストを受信・保存する試作。v0.1.1 で保存の一時停止・再開に対応しました。架空の会話で試してください。AI 送信・自動返信・TaskGarage 同期・閲覧画面は未実装です。
+LINE のテストグループ 1 室でテキストを受信・保存する試作。v0.1.1 で保存の一時停止・再開、v0.2.0 で AI 会話解析の基盤（要約・タスク・ボール・事実の抽出）を追加しました。AI 解析は既定で無効で、有効化には別途承認が必要です。自動返信・通知・Bot の発言・TaskGarage 同期・閲覧画面は未実装です。
 
 - 開発方針と禁止事項: [AGENTS.md](AGENTS.md)
 - 現在の進捗と次の作業: [docs/HANDOFF.md](docs/HANDOFF.md)
@@ -9,11 +9,17 @@ LINE のテストグループ 1 室でテキストを受信・保存する試作
 
 | パス | 役割 |
 | --- | --- |
-| `src/worker.js` | Webhook 受信（`POST /line/webhook` のみ）、署名検証、毎時の清掃 |
-| `src/memory.js` | LINE イベントから D1 への SQL 生成、停止・再開の判定、7 日経過分の削除 |
-| `src/admin.js` | 管理者判定（現在は秘密値 `ADMIN_USER_IDS` と照合） |
-| `migrations/` | D1 のスキーマ（`0001` 基本、`0002` 停止・再開の履歴 `control`） |
-| `test.mjs` / `demo.mjs` / `local.mjs` | Node 内蔵 SQLite を使う接続なしのテストとデモ |
+| `src/worker.js` | 入口。`POST /line/webhook` 以外は 404、Cron（5 分ごと）で清掃と解析 |
+| `src/channels/line/` | LINE 固有の処理。`webhook.js` 署名検証、`events.js` イベントから D1 への SQL 生成・停止再開・取消 |
+| `src/core/admin.js` | 管理者判定（現在は秘密値 `ADMIN_USER_IDS` と照合） |
+| `src/core/scheduler.js` | 解析の起動条件、ロック、再試行、予算予約、結果の一括確定 |
+| `src/core/privacy.js` / `prompt.js` | マスキングと送信者の仮名化、外部 AI への入力組み立て（ID は含めない） |
+| `src/core/validate.js` / `views.js` | AI 出力の検証・正規化、利用者ごとの立場への変換 |
+| `src/core/retention.js` | 保持期間の削除 |
+| `src/ai/` | AI プロバイダーの差し替え口（`provider.js`）と OpenAI 実装（`openai.js`） |
+| `src/budget/budget.js` | 価格表からの料金計算、月・日の予算の予約と精算 |
+| `migrations/` | D1 のスキーマ（`0001` 基本、`0002` 停止・再開、`0003` AI 解析） |
+| `tests/` / `demo.mjs` / `local.mjs` | Node 内蔵 SQLite を使う接続なしのテスト（架空シナリオ 69 件を含む）とデモ |
 | `smoke.cjs` | ビルド済み Worker と一時 D1（Miniflare）を使う結合確認 |
 | `wrangler.toml` | Worker `assistant-garage-test` と D1 `asista-test` の設定 |
 
@@ -47,8 +53,8 @@ npx wrangler whoami    # 接続先が okapi3@mac.com のアカウントである
 | 項目 | 値 |
 | --- | --- |
 | Cloudflare アカウント | okapi3@mac.com の個人アカウント |
-| D1 | `asista-test`（APAC、マイグレーション `0001.sql`・`0002.sql` 適用済み） |
-| Worker | `assistant-garage-test`（cron `17 * * * *`） |
+| D1 | `asista-test`（APAC、マイグレーション `0001.sql`〜`0003.sql` 適用済み） |
+| Worker | `assistant-garage-test`（cron `*/5 * * * *`、AI 解析は `AI_ENABLED="false"`） |
 | Webhook URL | `https://assistant-garage-test.okapi-community.workers.dev/line/webhook` |
 
 コードを変えたら `npm run check` が通ることを確認してから `npx wrangler deploy` します。マイグレーションを追加したら `npx wrangler d1 migrations apply asista-test --remote` を先に実行します。
@@ -92,17 +98,74 @@ npx wrangler secret list                 # ADMIN_USER_IDS が表示されれば�
 6. 送信取消後に本文が消えることを確認します。
 7. テスト終了時は Webhook・Worker・テスト DB を片付けます。
 
-## グループでの操作（v0.1.1）
+## グループでの操作
 
 | 送信内容 | できる人 | 動作 |
 | --- | --- | --- |
 | `/asista stop` | 参加者全員 | 保存を一時停止。停止中の発言は保存しない |
 | `/asista start` | `ADMIN_USER_IDS` に登録された管理者のみ | 保存を再開。管理者以外が送っても何も起きない |
+| `/asista ai off` | 参加者全員 | このグループの AI 解析を止める。未解析の発言も外部 AI に送らない |
+| `/asista ai on` | 管理者のみ | このグループの AI 解析を有効にする。以降の発言だけが対象（過去分はさかのぼらない） |
 | Bot を退出させる | — | 恒久停止。再開もペアリングのやり直しもできない |
 
 - 停止と再開は何度でもできます。制御コマンド自体は保存しません。Bot は何も発言しないため、反映は管理者が D1 で確認します。
 - 停止中でも、過去の発言の送信取消は反映されます（本文と送信者 ID を消す）。
 - 判定は届いた順ではなく LINE の発言時刻で行います。停止が遅れて届いた場合は、その停止期間に先に保存された発言を取り除きます。同時刻の停止と再開は停止を優先します。
+
+## AI 会話解析（v0.2.0、既定で無効）
+
+5 分ごとの Cron が、AI が有効なグループの未解析発言を調べ、「最後の発言から 5 分静か」「30 件たまった」「最初の未解析発言から 30 分」のいずれかで 1 回解析します。結果（要約、タスク、ボール、日程などの事実）は根拠の発言とともに D1 に保存し、LINE には何も送りません。
+
+外部 AI を呼ぶのは次のすべてを満たすときだけです。
+
+1. `wrangler.toml` の `AI_ENABLED` が `"true"`（既定は `"false"`）
+2. D1 の `ai_settings` の `enabled` が `'1'`（既定は `'0'`）
+3. グループの `conversations.ai_enabled` が 1（既定は 0。管理者の `/asista ai on` で有効）
+4. 秘密値 `OPENAI_API_KEY` と `ID_HASH_KEY` が登録済み、かつ今月・今日の予算に残りがある
+
+### 外部 AI に送るもの・送らないもの
+
+- 送る: 解析対象の発言本文（マスキング済み、1 件 500 文字まで）、発言時刻（日本時間）、仮名（P1, P2 …）、直前の解析済み発言（最大 10 件）、前回の要約、未完了タスク。
+- 送らない: LINE のユーザー ID・グループ ID・メッセージ ID、AI 無効中・停止中・v0.2.0 以前の発言、取消済みの発言。
+- 仮名は送信者 ID の HMAC（鍵 `ID_HASH_KEY`）で対応付け、D1 にはハッシュだけを保存します。
+- OpenAI には `store: false` で送り、応答は Structured Outputs（strict）で受けてからコード側で再検証します。
+- マスキング対象: URL、メールアドレス、カード番号らしき 13〜16 桁、12 桁の番号、電話番号、郵便番号、口座番号。氏名・住所・社名・自由記述の個人情報は検出できないため、実案件の会話は送らないでください。
+
+### 秘密値の登録（AI を有効にする承認が出てから、本人が行う）
+
+```sh
+openssl rand -hex 32                         # 仮名化用の鍵を生成して控える（一度決めたら変えない）
+npx wrangler secret put ID_HASH_KEY          # 上で生成した値を貼り付け
+npx wrangler secret put OPENAI_API_KEY       # OpenAI のプロジェクト API キーを貼り付け
+```
+
+OpenAI 側でもプロジェクトの月額上限を設定しておきます。
+
+### 料金と予算
+
+- 料金は D1 の `ai_prices`（USD / 100 万トークン）から計算します。初期値は `gpt-6-luna`（入力 0.10、キャッシュ済み入力 0.01、キャッシュ書き込み 0.125、出力 0.50）。価格が変わったら新しい `effective_from` の行を追加します。
+- 呼び出し前に想定最大額を月・日の予算から予約し、呼び出し後に実額で精算します。上限は `ai_settings` の `monthly_limit_usd`（既定 3）と `daily_limit_usd`（既定 0.2）。超えそうなときは呼ばずに待ちます。
+- 失敗時の再試行は 5 分・15 分・60 分後の最大 3 回。タイムアウトなど課金量が不明なときは予約額を使ったものとして記録します。
+
+```sh
+npx wrangler d1 execute asista-test --remote --command "SELECT period, limit_usd, spent_usd, reserved_usd FROM ai_budget ORDER BY period DESC LIMIT 4"
+npx wrangler d1 execute asista-test --remote --command "SELECT status, count(*) AS n, sum(cost_usd) AS usd, sum(input_tokens) AS input, sum(output_tokens) AS output FROM ai_usage GROUP BY status"
+npx wrangler d1 execute asista-test --remote --command "SELECT status, error_code, count(*) AS n FROM analysis_jobs GROUP BY status, error_code"
+```
+
+全体を止めるときは `wrangler.toml` の `AI_ENABLED` を `"false"` にして deploy するか、`UPDATE ai_settings SET value='0' WHERE key='enabled'` を実行します。
+
+### 保持期間
+
+| データ | 期間 |
+| --- | --- |
+| 発言（memory） | 7 日 |
+| 要約 | 置き換え後 30 日（最新の 1 件は残す） |
+| タスク・事実・ボール | 有効なものは最終更新から 90 日、完了・取消・無効は 30 日 |
+| 解析ジョブ | 30 日 |
+| 使用量（ai_usage） | 約 400 日（月次の集計用） |
+
+根拠の発言が取り消されると、その発言を根拠にした結果は無効になり、同じ結果の他の根拠の発言は再解析に回ります。
 
 ## 管理者だけが確認するコマンド
 
@@ -116,7 +179,7 @@ npx wrangler d1 execute asista-test --remote --command "SELECT datetime(sent/100
 
 ## 保存範囲と制約
 
-- room はグループ ID、開始・停止時刻を保持。memory はメッセージ ID・発言時刻・送信者 ID（取得時）・原文を保持。毎時 17 分の清掃で 7 日経過分を削除。グループ設定は DB に残ります。
+- room はグループ ID、開始・停止時刻を保持。memory はメッセージ ID・発言時刻・送信者 ID（取得時）・原文・解析状態を保持。5 分ごとの清掃で 7 日経過分を削除。グループ設定は DB に残ります。
 - control は停止・再開コマンドのメッセージ ID・発言時刻・種別だけを保持し、送信者 ID は保持しません。7 日経過分を削除しますが、現在の状態を保つためグループごとに期限前の最新 1 件は残します。
 - 取消イベントを受けると送信者と本文を消し、再配信対策用の ID と時刻は保持します。停止はそれより前の発言を消しません。参加前の履歴、個人トーク、画像等は取り込みません。
 - 署名検証後に処理。再配信はグループ ID とメッセージ ID で重複排除。開始・停止イベントの遅延や欠落により保存漏れ・停止反映の遅れがあり得ます。特に再開より後の発言が再開コマンドより先に届いた場合、その発言は保存されず後から復元できません（停止中に保存してしまうより安全な側に倒しています）。実案件投入前に権限分離、参加者変更時の再同意、削除と障害監視、実機検証が必要です。

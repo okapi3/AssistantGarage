@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fixture} from './local.mjs';
-import worker from './src/worker.js';
+import {fixture} from '../local.mjs';
+import worker from '../src/worker.js';
 test('署名・接続確認・公開読み取り不可',async()=>{
  const {send,start,env}=fixture();
  assert.equal(await send([start],'bad'),401);
