@@ -45,6 +45,8 @@ export function analysis(o = {}) {
     task_ops: (o.tasks ?? []).map(t => ({op: 'create', target: null, title: null, assignee: null, requester: null,
       due: {text: null, date: null, certainty: 'unknown'}, commitment: true, confidence: 0.9,
       needs_confirmation: false, evidence: ['m1'], ...t})),
+    request_ops: (o.requests ?? []).map(r => ({op: 'create', target: null, title: null, requester: null, addressee: null,
+      kind: 'task', confidence: 0.9, needs_confirmation: false, evidence: ['m1'], ...r})),
     facts: (o.facts ?? []).map(x => ({kind: 'decision', text: '事実', value: null, confidence: 0.9,
       needs_confirmation: false, evidence: ['m1'], ...x})),
     ignored: o.ignored ?? [],

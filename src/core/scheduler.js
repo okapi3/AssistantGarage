@@ -4,12 +4,13 @@ import {hashId} from './privacy.js';
 import {restoreFacts} from './facts.js';
 import {buildRequest} from './prompt.js';
 import {validateAnalysis} from './validate.js';
+import {commitRequests, deriveBalls} from './requests.js';
 
 const MIN = 60000;
 export const RULES = {quietMs: 5 * MIN, maxPending: 30, maxWaitMs: 30 * MIN};
 export const LIMITS = {lease: 10 * MIN, timeout: 60000, retry: [5 * MIN, 15 * MIN, 60 * MIN],
   attempts: 3, perRun: 2, batch: 60, context: 10, budgetWait: 60 * MIN};
-const analyzed = [['task', 'tasks'], ['fact', 'facts'], ['ball', 'balls'], ['summary', 'summaries']];
+const analyzed = [['task', 'tasks'], ['fact', 'facts'], ['ball', 'balls'], ['summary', 'summaries'], ['request', 'requests']];
 const saving = `coalesce((SELECT action FROM control k WHERE k.gid=c.external_key AND k.at<=?
   ORDER BY k.at DESC, k.action='stop' DESC LIMIT 1),'start')='start'`;
 // 解析してよい会話: AI 有効・paused 以外・退出していない・/asista stop 中でない。
@@ -93,7 +94,9 @@ async function analyze(ctx, target) {
     const context = recent.reverse();
     const summary = await q(`SELECT topic,situation,decided,unresolved FROM summaries
       WHERE conversation_id=? AND status='active' ORDER BY id DESC LIMIT 1`, conversation).first();
-    const {results: tasks} = await q(`SELECT key,title,assignee,requester,due_date,due_text FROM tasks
+    const {results: requests} = await q(`SELECT key,title,requester,addressee,kind,status FROM requests
+      WHERE conversation_id=? AND status IN ('received','awaiting_reply') ORDER BY updated DESC LIMIT 30`, conversation).all();
+    const {results: tasks} = await q(`SELECT key,title,assignee,requester,due_date,due_text,stage FROM tasks
       WHERE conversation_id=? AND status='open' ORDER BY updated DESC LIMIT 30`, conversation).all();
     const {results: facts} = await q(`SELECT s.key,s.kind,s.label,
         (SELECT coalesce(value,text) FROM facts f WHERE f.subject_id=s.id AND f.status='active' AND f.state='confirmed' ORDER BY f.id DESC LIMIT 1) AS current,
@@ -105,6 +108,7 @@ async function analyze(ctx, target) {
       now, messages, context, summary,
       facts,
       tasks,
+      requests,
       aliasOf, maxChars: Number(env.AI_MAX_INPUT_CHARS) || 16000
     });
     await q(`UPDATE analysis_jobs SET msg_count=?,first_sent=?,last_sent=? WHERE id=?`,
@@ -139,10 +143,12 @@ async function analyze(ctx, target) {
 
     if (res.status === 'ok') {
       const v = validateAnalysis(res.data, {
+        openRequests: requests,
         refs: req.refs, aliases: new Set(req.input.participants),
         openFacts: facts,
         openKeys: new Set(tasks.map(t => t.key))
       });
+      const {n: nr} = await q(`SELECT coalesce(max(CAST(substr(key,2) AS INTEGER)),0) AS n FROM requests WHERE conversation_id=?`, conversation).first();
       const {n} = await q(`SELECT coalesce(max(CAST(substr(key,2) AS INTEGER)),0) AS n FROM tasks WHERE conversation_id=?`, conversation).first();
       const {n: nf} = await q(`SELECT coalesce(max(CAST(substr(key,2) AS INTEGER)),0) AS n FROM fact_subjects WHERE conversation_id=?`, conversation).first();
       try {
@@ -151,9 +157,11 @@ async function analyze(ctx, target) {
           ...commitSummary(ctx, target, job, v, req.refs),
           ...commitFacts(ctx, target, job, v, req.refs, nf),
           ...commitTasks(ctx, target, job, v, req.refs, tasks, n),
+          ...commitRequests(ctx, target, job, v, req.refs, requests, nr, n),
           ...invalidateWithdrawn(ctx, target),
           ...restoreFacts(db, now),
           ...accounting,
+          ...deriveBalls(ctx, target, job),
           q(`UPDATE analysis_jobs SET status='done',finished=?,error_code=NULL WHERE id=?`, now, job),
           unlock
         ]);

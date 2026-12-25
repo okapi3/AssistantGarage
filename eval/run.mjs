@@ -85,6 +85,7 @@ async function runCase(c) {
     history.push(f.all("SELECT * FROM tasks WHERE key='T1'")[0] ?? null);
   }
   const v = {
+    requests: f.all('SELECT key,title,requester,addressee,kind,status,confidence,needs_confirmation FROM requests ORDER BY id'),
     tasks: f.all('SELECT key,title,assignee,requester,due_date,due_text,due_certainty,commitment,status,confidence,needs_confirmation FROM tasks ORDER BY id'),
     facts: f.all(`SELECT kind,text,value,confidence,needs_confirmation,job_id,state FROM facts WHERE status='active'
       AND state IN ('confirmed','proposed') ORDER BY id`),

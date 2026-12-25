@@ -25,3 +25,26 @@ export function taskFor(me, task) {
   const promise = task.commitment ? (task.due_date || task.dueDate ? 'with_deadline' : 'without_deadline') : null;
   return {role, promise};
 }
+
+export const REQUEST_LABELS = {
+  awaiting_my_reply: '自分が返答する必要がある依頼', awaiting_their_reply: '相手の返答を待っている依頼',
+  others: '他の参加者間の依頼', closed: '対応済みの依頼'
+};
+export function requestFor(me, request) {
+  if (request.status !== 'awaiting_reply' && request.status !== 'received') return 'closed';
+  if (request.addressee === me) return 'awaiting_my_reply';
+  return request.requester === me ? 'awaiting_their_reply' : 'others';
+}
+
+// タスクの段階を利用者の立場で読む。依頼者から見た「引き受け済み・着手」は報告待ち。
+export const PROGRESS_LABELS = {
+  doing: '作業中', awaiting_report: '報告待ち', awaiting_my_review: '自分の確認待ち',
+  awaiting_their_review: '相手の確認待ち', work_done: '作業済み', completed: '完了', cancelled: '取消'
+};
+export function progressFor(me, task) {
+  const stage = task.stage ?? (task.status === 'done' ? 'completed' : task.status === 'cancelled' ? 'cancelled' : 'accepted');
+  const requester = task.requester && task.requester !== task.assignee && task.requester === me;
+  if (stage === 'accepted' || stage === 'in_progress') return requester ? 'awaiting_report' : 'doing';
+  if (stage === 'awaiting_review') return requester ? 'awaiting_my_review' : 'awaiting_their_review';
+  return stage;
+}

@@ -17,6 +17,10 @@ export function purge(db,now,full=true) {
       ? q(`DELETE FROM summaries WHERE status!='active' AND updated<=?`,now-30*day)
       : q(`DELETE FROM ${table} WHERE (status=? AND updated<=?) OR (status!=? AND updated<=?)`,
           open[table],now-90*day,open[table],now-30*day)),
+    // 依頼: 未対応・引き受け済みは 90 日、断り・回答済み・取消・無効は 30 日。
+    q(`DELETE FROM requests WHERE (status IN ('received','awaiting_reply','accepted') AND updated<=?)
+      OR (status NOT IN ('received','awaiting_reply','accepted') AND updated<=?)`,now-90*day,now-30*day),
+    q(`DELETE FROM evidence WHERE item_type='request' AND NOT EXISTS (SELECT 1 FROM requests WHERE id=evidence.item_id)`),
     ...items.map(([type,table]) => q(
       `DELETE FROM evidence WHERE item_type=? AND NOT EXISTS (SELECT 1 FROM ${table} WHERE id=evidence.item_id)`,type)),
     q(`DELETE FROM fact_subjects WHERE updated<=? AND NOT EXISTS (SELECT 1 FROM facts WHERE subject_id=fact_subjects.id)`,now-30*day),

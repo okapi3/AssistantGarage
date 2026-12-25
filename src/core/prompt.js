@@ -21,6 +21,9 @@ export const SYSTEM_PROMPT = `あなたは会話記録を分析し、指定さ�
 - 確定と提案を区別する。「〜に変更できますか？」は提案、「変更しました」「それでお願いします」は確定。決定事項・未決事項・要確認は op=assert でよい。
 - 日付は now と各発言の at（曜日付き、日本時間）を基準に解釈する。一意に決まらなければ date を null にし、text に原文の表現を残す。
 - ボールは「次に誰が何をすべきか」で判定する。kind: reply=返答が必要, work=作業が必要, none=対応不要, unclear=判断保留。
+- 依頼・質問・確認のお願いは request_ops に入れる。相手がまだ応じていない依頼は、commitment=false のタスクではなく request_ops に op=create で記録する（相手の返答待ちになる）。addressee は依頼された人。
+- open_requests にある依頼に相手が応じたら op=accept（作業を伴う依頼は同じ解析で task_ops に op=create を出し、request に依頼の key を入れる）、断ったら op=decline、質問・確認に答えたら op=answer、依頼者が取り下げたら op=cancel。target に依頼の key を指定する。
+- 引き受けたタスクの進み具合は task_ops の event で表す。着手=start、作業が終わった報告=work_done、依頼者への確認依頼=request_review、依頼者の承認=approve、差し戻し=reopen。変化が無ければ none。
 - すべての結果に、根拠となる ref を evidence として 1 つ以上付ける。
 - 文章は簡潔な日本語。要約は事実のみで推測を書かない。`;
 
@@ -37,9 +40,15 @@ export const SCHEMA = obj({
     kind: {type: 'string', enum: ['reply', 'work', 'none', 'unclear']}, about: str, confidence: conf, evidence: refs})},
   task_ops: {type: 'array', items: obj({
     op: {type: 'string', enum: ['create', 'update', 'complete', 'cancel']},
+    event: {type: 'string', enum: ['none', 'start', 'work_done', 'request_review', 'approve', 'reopen']}, request: strOrNull,
     target: strOrNull, title: strOrNull, assignee: strOrNull, requester: strOrNull,
     due: obj({text: strOrNull, date: strOrNull, certainty: {type: 'string', enum: ['explicit', 'inferred', 'unknown']}}),
     commitment: {type: 'boolean'}, confidence: conf, needs_confirmation: {type: 'boolean'}, evidence: refs})},
+  request_ops: {type: 'array', items: obj({
+    op: {type: 'string', enum: ['create', 'accept', 'decline', 'answer', 'cancel']},
+    target: strOrNull, title: strOrNull, requester: strOrNull, addressee: strOrNull,
+    kind: {type: 'string', enum: ['task', 'question', 'confirmation']},
+    confidence: conf, needs_confirmation: {type: 'boolean'}, evidence: refs})},
   facts: {type: 'array', items: obj({
     kind: {type: 'string', enum: ['schedule', 'deadline', 'amount', 'place', 'decision', 'undecided', 'to_confirm']},
     op: {type: 'string', enum: ['assert', 'propose', 'confirm', 'reject', 'withdraw']}, target: strOrNull, label: strOrNull,
@@ -64,18 +73,21 @@ export function buildRequest({
   now, messages, context, summary,
   facts = [],
   tasks,
+  requests = [],
   aliasOf, maxChars = 16000
 }) {
   const mask = createMasker();
   const refs = new Map();
-  const line = (r, ref) => { refs.set(ref, {mid: r.mid, sent: r.sent, body: r.body ?? ''});
+  const line = (r, ref) => { refs.set(ref, {mid: r.mid, sent: r.sent, body: r.body ?? '', from: aliasOf(r.sender)});
     return {ref, at: formatAt(r.sent), from: aliasOf(r.sender), text: mask(clip(r.body ?? '', 500))}; };
   const input = {
     now: formatNow(now),
     participants: [...new Set([...context, ...messages].map(r => aliasOf(r.sender)))],
     previous_summary: summary ? {topic: mask(summary.topic), situation: mask(summary.situation),
       decided: parse(summary.decided).map(mask), unresolved: parse(summary.unresolved).map(mask)} : null,
-    open_tasks: tasks.map(t => ({key: t.key, title: mask(t.title), assignee: t.assignee, requester: t.requester,
+    open_requests: requests.map(r => ({key: r.key, kind: r.kind, title: mask(r.title), requester: r.requester,
+      addressee: r.addressee, status: r.status})),
+    open_tasks: tasks.map(t => ({key: t.key, stage: t.stage ?? null, title: mask(t.title), assignee: t.assignee, requester: t.requester,
       due: t.due_date || t.due_text || null})),
     open_facts: facts.map(f => ({key: f.key, kind: f.kind, label: mask(f.label),
       current: f.current == null ? null : mask(f.current), proposed: f.proposed == null ? null : mask(f.proposed)})),

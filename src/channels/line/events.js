@@ -8,7 +8,7 @@ const conversation = `(SELECT id FROM conversations WHERE channel='line' AND ext
 // AI 解析が有効な会話の発言だけを未解析（NULL）で保存し、それ以外は解析対象外（0）にする。
 const pending = `CASE WHEN EXISTS (SELECT 1 FROM conversations WHERE channel='line' AND external_key=?
   AND ai_enabled=1 AND mode!='paused' AND ai_changed<=?) THEN NULL ELSE 0 END`;
-const analyzed = [['task','tasks'],['fact','facts'],['ball','balls'],['summary','summaries']];
+const analyzed = [['task','tasks'],['fact','facts'],['ball','balls'],['summary','summaries'],['request','requests']];
 
 export async function statements(env, e, now) {
   if (!e || typeof e !== 'object') return [];
