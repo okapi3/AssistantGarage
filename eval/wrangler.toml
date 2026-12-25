@@ -1,0 +1,6 @@
+# 実 API 検証用。`npx wrangler versions upload -c eval/wrangler.toml` でだけ使う（deploy しない）。
+# D1・Cron・変数は持たない。秘密値 OPENAI_API_KEY は既存の Worker から引き継がれる。
+name = "assistant-garage-test"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+preview_urls = true
