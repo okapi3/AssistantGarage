@@ -95,7 +95,11 @@ async function analyze(ctx, target) {
     const {results: tasks} = await q(`SELECT key,title,assignee,requester,due_date,due_text FROM tasks
       WHERE conversation_id=? AND status='open' ORDER BY updated DESC LIMIT 30`, conversation).all();
     const aliasOf = await aliases(ctx, conversation, [...context, ...messages]);
-    const req = buildRequest({now, messages, context, summary, tasks, aliasOf, maxChars: Number(env.AI_MAX_INPUT_CHARS) || 16000});
+    const req = buildRequest({
+      now, messages, context, summary,
+      tasks,
+      aliasOf, maxChars: Number(env.AI_MAX_INPUT_CHARS) || 16000
+    });
     await q(`UPDATE analysis_jobs SET msg_count=?,first_sent=?,last_sent=? WHERE id=?`,
       messages.length, messages[0].sent, messages.at(-1).sent, job).run();
 
@@ -127,11 +131,22 @@ async function analyze(ctx, target) {
       ...budget.settle(db, taken, estimate, actual)];
 
     if (res.status === 'ok') {
-      const v = validateAnalysis(res.data, {refs: req.refs, aliases: new Set(req.input.participants), openKeys: new Set(tasks.map(t => t.key))});
+      const v = validateAnalysis(res.data, {
+        refs: req.refs, aliases: new Set(req.input.participants),
+        openKeys: new Set(tasks.map(t => t.key))
+      });
       const {n} = await q(`SELECT coalesce(max(CAST(substr(key,2) AS INTEGER)),0) AS n FROM tasks WHERE conversation_id=?`, conversation).first();
       try {
-        await db.batch([...commit(ctx, target, job, v, req.refs, tasks, n), ...accounting,
-          q(`UPDATE analysis_jobs SET status='done',finished=?,error_code=NULL WHERE id=?`, now, job), unlock]);
+        await db.batch([
+          q('INSERT INTO analysis_commits(job_id) VALUES(?)', job),
+          ...commitSummary(ctx, target, job, v, req.refs),
+          ...commitFacts(ctx, target, job, v, req.refs),
+          ...commitTasks(ctx, target, job, v, req.refs, tasks, n),
+          ...invalidateWithdrawn(ctx, target),
+          ...accounting,
+          q(`UPDATE analysis_jobs SET status='done',finished=?,error_code=NULL WHERE id=?`, now, job),
+          unlock
+        ]);
         return {conversation, job, status: 'done', dropped: v.dropped, suspicious: v.suspicious.length};
       } catch {
         return await fail(ctx, conversation, job, attempt, true, 'commit', accounting, unlock);
@@ -174,13 +189,15 @@ async function aliases({db, env, now}, conversation, rows) {
 
 const norm = s => String(s ?? '').replace(/\s+/g, '').toLowerCase();
 
+const evidenceOf = (db, conversation, refs) => (type, table, where, args, list) => list.map(r => { const m = refs.get(r);
+  return db.prepare(`INSERT OR IGNORE INTO evidence(item_type,item_id,conversation_id,mid,sent)
+    SELECT ?,id,?,?,? FROM ${table} WHERE ${where}`).bind(type, conversation, m.mid, m.sent, ...args); });
+
 // 確定は 1 回の batch で行う。analysis_commits の主キーで同じジョブの二重確定を拒否する。
-function commit({db, now}, {conversation, gid}, job, v, refs, openTasks, lastKey) {
+function commitSummary({db, now}, {conversation}, job, v, refs) {
   const q = (sql, ...a) => db.prepare(sql).bind(...a);
-  const evidence = (type, table, where, args, list) => list.map(r => { const m = refs.get(r);
-    return q(`INSERT OR IGNORE INTO evidence(item_type,item_id,conversation_id,mid,sent)
-      SELECT ?,id,?,?,? FROM ${table} WHERE ${where}`, type, conversation, m.mid, m.sent, ...args); });
-  const out = [q('INSERT INTO analysis_commits(job_id) VALUES(?)', job)];
+  const evidence = evidenceOf(db, conversation, refs);
+  const out = [];
   if (v.summary) out.push(
     q(`UPDATE summaries SET status='superseded',updated=? WHERE conversation_id=? AND status='active'`, now, conversation),
     q(`INSERT INTO summaries(conversation_id,job_id,seq,topic,situation,decided,unresolved,created,updated)
@@ -192,11 +209,23 @@ function commit({db, now}, {conversation, gid}, job, v, refs, openTasks, lastKey
     q(`INSERT INTO balls(conversation_id,job_id,seq,holder,kind,about,confidence,created,updated) VALUES(?,?,?,?,?,?,?,?,?)`,
       conversation, job, i, b.holder, b.kind, b.about, b.confidence, now, now),
     ...evidence('ball', 'balls', 'job_id=? AND seq=?', [job, i], b.evidence)));
-  v.facts.forEach((f, i) => out.push(
+  return out;
+}
+
+function commitFacts({db, now}, {conversation}, job, v, refs) {
+  const q = (sql, ...a) => db.prepare(sql).bind(...a);
+  const evidence = evidenceOf(db, conversation, refs);
+  return v.facts.flatMap((f, i) => [
     q(`INSERT INTO facts(conversation_id,job_id,seq,kind,text,value,confidence,needs_confirmation,created,updated)
       VALUES(?,?,?,?,?,?,?,?,?,?)`, conversation, job, i, f.kind, f.text, f.value, f.confidence, f.needs_confirmation ? 1 : 0, now, now),
-    ...evidence('fact', 'facts', 'job_id=? AND seq=?', [job, i], f.evidence)));
+    ...evidence('fact', 'facts', 'job_id=? AND seq=?', [job, i], f.evidence)]);
+}
 
+// 作成したタスクの key は t.key に記録する（後続の処理が参照する）。
+function commitTasks({db, now}, {conversation}, job, v, refs, openTasks, lastKey) {
+  const q = (sql, ...a) => db.prepare(sql).bind(...a);
+  const evidence = evidenceOf(db, conversation, refs);
+  const out = [];
   const seen = new Set(openTasks.map(t => norm(t.title) + '|' + t.assignee));
   const revision = (key, op, diff) => q(`INSERT INTO task_revisions(task_id,job_id,op,diff,created)
     SELECT id,?,?,?,? FROM tasks WHERE conversation_id=? AND key=?`, job, op, JSON.stringify(diff), now, conversation, key);
@@ -206,7 +235,7 @@ function commit({db, now}, {conversation, gid}, job, v, refs, openTasks, lastKey
       const sig = norm(t.title) + '|' + t.assignee;
       if (seen.has(sig)) continue;
       seen.add(sig);
-      const key = 'T' + ++n;
+      const key = t.key = 'T' + ++n;
       out.push(q(`INSERT INTO tasks(conversation_id,job_id,key,title,assignee,requester,due_date,due_text,due_certainty,
           commitment,confidence,needs_confirmation,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         conversation, job, key, t.title, t.assignee, t.requester, t.dueDate, t.dueText, t.certainty,
@@ -233,9 +262,12 @@ function commit({db, now}, {conversation, gid}, job, v, refs, openTasks, lastKey
       revision(t.target, t.op, {}));
     out.push(...evidence('task', 'tasks', 'conversation_id=? AND key=?', [conversation, t.target], t.evidence));
   }
-  // 解析中に取消された発言を根拠にする結果は、確定と同時に無効化する。
-  for (const [type, table] of analyzed) out.push(q(`UPDATE ${table} SET status='invalidated',updated=?
-    WHERE status!='invalidated' AND id IN (SELECT e.item_id FROM evidence e JOIN memory m ON m.gid=? AND m.mid=e.mid
-    AND m.withdrawn=1 WHERE e.item_type=? AND e.conversation_id=?)`, now, gid, type, conversation));
   return out;
+}
+
+// 解析中に取消された発言を根拠にする結果は、確定と同時に無効化する。
+function invalidateWithdrawn({db, now}, {conversation, gid}) {
+  return analyzed.map(([type, table]) => db.prepare(`UPDATE ${table} SET status='invalidated',updated=?
+    WHERE status!='invalidated' AND id IN (SELECT e.item_id FROM evidence e JOIN memory m ON m.gid=? AND m.mid=e.mid
+    AND m.withdrawn=1 WHERE e.item_type=? AND e.conversation_id=?)`).bind(now, gid, type, conversation));
 }

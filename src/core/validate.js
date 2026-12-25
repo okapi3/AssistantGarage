@@ -10,8 +10,9 @@ const confidence = v => typeof v === 'number' && Number.isFinite(v) ? Math.min(1
 const isDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) &&
   !Number.isNaN(Date.parse(v + 'T00:00:00Z')) && new Date(v + 'T00:00:00Z').toISOString().startsWith(v);
 
-export function validateAnalysis(out, {refs, aliases, openKeys}) {
-  const result = {summary: null, balls: [], tasks: [], facts: [], ignored: [], suspicious: [], dropped: 0};
+export function validateAnalysis(out, ctx) {
+  const {refs, aliases, openKeys} = ctx;
+  const result = {summary: null, balls: [], tasks: [], requests: [], facts: [], ignored: [], suspicious: [], dropped: 0};
   if (!out || typeof out !== 'object') return {...result, dropped: 1};
   const evidence = v => [...new Set(Array.isArray(v) ? v.filter(r => refs.has(r)) : [])].slice(0, 20);
   const alias = v => aliases.has(v) ? v : null;
@@ -46,11 +47,13 @@ export function validateAnalysis(out, {refs, aliases, openKeys}) {
     const date = isDate(due.date) ? due.date : null;
     const certainty = date ? oneOf(due.certainty, ['explicit', 'inferred'], 'inferred') : 'unknown';
     const vague = (op === 'create' || op === 'update') && ev.some(r => VAGUE.test(refs.get(r)?.body ?? ''));
+    const dueUnclear = !date && !!text(due.text, 60);
+    const unsure = t.needs_confirmation === true || c < LOW_CONFIDENCE || vague || (op === 'create' && !alias(t.assignee));
     const task = {op, target: null, title: text(t.title, 120), assignee: alias(t.assignee), requester: alias(t.requester),
       dueDate: date, dueText: text(due.text, 60), certainty, commitment: t.commitment !== false, confidence: c,
-      needsConfirmation: t.needs_confirmation === true || c < LOW_CONFIDENCE || t.commitment === false || vague ||
-        (!date && !!text(due.text, 60)) || (op === 'create' && !alias(t.assignee)), evidence: ev};
-    if (op === 'create') { if (!task.title) { drop(); continue; } result.tasks.push(task); continue; }
+      needsConfirmation: unsure || t.commitment === false || dueUnclear, evidence: ev};
+    if (op === 'create' && !task.title) { drop(); continue; }
+    if (op === 'create') { result.tasks.push(task); continue; }
     if (!openKeys.has(t.target)) { toConfirm(t, ev, c); continue; }
     result.tasks.push({...task, target: t.target});
   }
