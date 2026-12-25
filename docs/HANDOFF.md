@@ -19,7 +19,9 @@
   - 差し戻しが履歴に残らなかった → 変更履歴に出来事を記録。未解決（未完了・作業済み・確認待ち）の条件を `views.js` の `UNRESOLVED_TASK` / `isUnresolved` にまとめた（req-18・18b）
   - テストが実行時刻に依存していた → `tests/helpers.mjs` の `fixClock` で Date を固定。JST の 0 時をまたぐ予算・日付は固定時刻で検証（budget-02b、date-01b）
   - 停止後も再試行待ちのジョブが再開時に動き、解析中に停止しても結果が保存された → 停止コマンド・定期実行・保存直前の 3 か所で取り消す（stop-01〜04）
-- `npm run check`（テスト 160 件、デモ、Wrangler ビルド、Miniflare D1 での結合確認）が通る。
+- 2026-12-26、v0.4.0 管理ダッシュボードの開発が承認された（Access のメールのワンタイムコード、本人だけ、`/admin`、閲覧のみ、スマートフォン優先）。**架空データだけのフロントエンドとプレビューまで完了し、デザイン確認待ち。** 本番の Worker は変更していない（`/admin` は 404 のまま）。詳細は [docs/design/v0.4-dashboard.md](design/v0.4-dashboard.md) の「10. 実装状況」、画面は [docs/design/screenshots/v0.4/](design/screenshots/v0.4/)。
+  - プレビュー: `https://b3f641c7-assistant-garage-test.okapi-community.workers.dev/admin/`（版 `b3f641c7-6e38-413e-82d9-609526a60f48`、本番に配信しない版、D1 なし、架空データのみ）。上げ直しは `npm run dashboard:preview`
+- `npm run check`（テスト 171 件、デモ、Wrangler ビルド、Miniflare D1 での結合確認、ダッシュボードのビルド）が通る。
 - Cloudflare テスト環境は okapi3@mac.com の個人アカウント。
 
 | 項目 | 値 |
@@ -30,6 +32,7 @@
 | Webhook URL | `https://assistant-garage-test.okapi-community.workers.dev/line/webhook` |
 | 秘密値（名前のみ） | `LINE_CHANNEL_SECRET`・`ADMIN_USER_IDS`・`OPENAI_API_KEY`・`ID_HASH_KEY` 登録済み。`PAIR_CODE` 削除済み。`ID_HASH_KEY` は 2026-12-25 にユーザーの明示指示でエージェントが `openssl rand -hex 32` をパイプで登録（値は画面・ファイルに出していない。一度決めたら変えない） |
 | AI の状態 | 2026-12-26 00:24 JST に `ai_settings.enabled='1'` に変更（変更前の復元ポイント `000000a7-00000000-0000514c-697ed929e46cec131d5b1d3a8cd3c977`、15:24:20 UTC）。上限は月 $3・日 $0.2 のまま。会話 1 件は `ai_enabled=0`（管理者の `/asista ai on` 待ち）。保存済みの発言 6 件はすべて解析対象外（`job=0`）。解析ジョブ・使用量は 0 件 |
+| ダッシュボードのプレビュー | `b3f641c7-6e38-413e-82d9-609526a60f48`（2026-12-26 00:51 JST、`dashboard/wrangler.toml`、本番に配信しない、D1 なし、架空データのみ）。この設定で `wrangler deploy` しない |
 | 検証用の版 | v0.2 系の `f9ebf998-…`・`71d7c69c-…`・`eefae479-…`、v0.3.0 の `46255d24-…`（修正前）・`7f304cb1-…`（修正後）。いずれも本番に配信していない、D1 なし。トークンは削除済みで、利用期限（遅いもので 2026-12-26 02:05 頃）後は 410 を返す |
 
 v0.3.0 反映時のバックアップ（2026-12-25）:
@@ -80,7 +83,9 @@ LINE 側（MUSE 担当、設定済み）:
    - `SELECT status, error_code, count(*) FROM analysis_jobs GROUP BY 1, 2`
    - `SELECT period, limit_usd, spent_usd, reserved_usd FROM ai_budget ORDER BY period DESC LIMIT 4`
    - `SELECT count(*) FROM tasks` などの件数のみ
-3. v0.4.0 管理ダッシュボード: 設計提案 [docs/design/v0.4-dashboard.md](design/v0.4-dashboard.md) の「決めてほしいこと」（認証方式・URL・閲覧のみで出すか）を決めてから実装する。
+3. v0.4.0 管理ダッシュボード:
+   - okapi: プレビューとスクリーンショットでデザインを確認する。Cloudflare Access を設定する（手順は設計書の「10. 実装状況」）。
+   - 確認後（エージェント）: 移行 0007（`users`・`user_identities`・`link_codes` など、追加のみ）、Access の JWT 検証（失敗は 401）、本人スコープの D1 読み込み、`/asista link` による本人の結び付け、本番 Worker の `/admin` への組み込み。実データは JWT 検証と権限のテストが通るまで返さない。
 4. 残る精度の課題（詳細は [docs/eval/2026-12-25-v0.3.0-real-api.md](eval/2026-12-25-v0.3.0-real-api.md)）:
    - 1 つの依頼を複数タスクに分ける（h-pol-02）、その場で済んだ変更をタスクにする（h-fact-01）
    - 名前での指名（「B さん、C さん」）は仮名と結び付けられない（group-01）
@@ -99,7 +104,7 @@ LINE 側（MUSE 担当、設定済み）:
 - 改善後はシステムプロンプトとスキーマの合計が 1024 トークンを超え、検証では入力の約 87% がキャッシュになった。本番は解析の間隔が空くため外れることが多い見込み（月額予測はキャッシュなしで計算）。
 - 実 API 検証の予算は月額合計 $1。2026-12 は $0.1500 を使用（v0.3.0 の検証と修正の確認で $0.0549）。
 - 評価は開発用（`eval/cases.mjs`、68 件）とホールドアウト（`eval/holdout.mjs`、25 件、正解ラベルはコミット `0201754` で実行前に固定）に分けている。ホールドアウトは結果を見て書き換えない。指標は `eval/metrics.mjs`。
-- 解析結果の閲覧画面は無い（D1 を直接確認）。自動返信・通知・TaskGarage 同期は対象外。
+- 解析結果の閲覧画面は架空データのプレビューだけ（実データは D1 を直接確認）。自動返信・通知・TaskGarage 同期は対象外。
 - 再開より後の発言が再開コマンドより先に届くと保存されない（安全側の仕様。README に記載）。
 - テストグループの会話は実際の会話なので、解析結果（D1）の中身をテスト・ログ・Git・報告・外部 AI の評価に使わない。確認は件数と状態だけで行う。
 - 実案件投入前に必要なもの: 権限分離、参加者変更時の再同意、削除と障害の監視、実機検証。

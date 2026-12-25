@@ -1,0 +1,12 @@
+# 管理ダッシュボードのデザイン確認用（架空データのみ）。`npm run dashboard:preview` でだけ使う。
+# `wrangler deploy` は絶対にしない（同じ名前の本番 Worker を置き換え、LINE Webhook が止まる）。
+# D1・Cron・秘密値は持たない。D1 を束縛すると Worker が起動を拒否する。
+name = "assistant-garage-test"
+main = "../src/admin/preview.js"
+compatibility_date = "2026-01-01"
+preview_urls = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "none"
