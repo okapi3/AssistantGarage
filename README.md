@@ -1,6 +1,6 @@
-# AssistantGarage v0.3.2 ｜ アシさん（Asista）
+# AssistantGarage v0.4.0 ｜ アシさん（Asista）
 
-LINE のテストグループ 1 室でテキストを受信・保存する試作。v0.1.1 で保存の一時停止・再開、v0.2.0 で AI 会話解析の基盤（要約・タスク・ボール・事実の抽出）、v0.3.0 で解析結果のモデル（事実の版管理、依頼とタスクの分離、条件付きの約束）を追加し、v0.3.1 で実 API 検証で見つかったタスクの重複と完了扱いの不具合を直し、v0.3.2 で緊急停止を強化してテストグループ限定で AI 解析を有効にしました。AI 解析はグループごとに既定で無効で、管理者の `/asista ai on` で有効になります。自動返信・通知・Bot の発言・TaskGarage 同期・閲覧画面は未実装です。
+LINE のテストグループ 1 室でテキストを受信・保存する試作。v0.1.1 で保存の一時停止・再開、v0.2.0 で AI 会話解析の基盤（要約・タスク・ボール・事実の抽出）、v0.3.0 で解析結果のモデル（事実の版管理、依頼とタスクの分離、条件付きの約束）を追加し、v0.3.1 で実 API 検証で見つかったタスクの重複と完了扱いの不具合を直し、v0.3.2 で緊急停止を強化してテストグループ限定で AI 解析を有効にしました。AI 解析はグループごとに既定で無効で、管理者の `/asista ai on` で有効になります。v0.4.0 で LINE ログイン付きの閲覧画面を追加しました。自動返信・通知・Bot の発言・TaskGarage 同期は未実装です。
 
 - 開発方針と禁止事項: [AGENTS.md](AGENTS.md)
 - 現在の進捗と次の作業: [docs/HANDOFF.md](docs/HANDOFF.md)
@@ -9,7 +9,7 @@ LINE のテストグループ 1 室でテキストを受信・保存する試作
 
 | パス | 役割 |
 | --- | --- |
-| `src/worker.js` | 入口。`POST /line/webhook` 以外は 404、Cron（5 分ごと）で清掃と解析 |
+| `src/worker.js` | 入口。`POST /line/webhook` と `/admin`（要ログイン）。それ以外は 404。Cron（5 分ごと）で清掃と解析 |
 | `src/channels/line/` | LINE 固有の処理。`webhook.js` 署名検証、`events.js` イベントから D1 への SQL 生成・停止再開・取消 |
 | `src/core/admin.js` | 管理者判定（現在は秘密値 `ADMIN_USER_IDS` と照合） |
 | `src/core/scheduler.js` | 解析の起動条件、ロック、再試行、予算予約、結果の一括確定 |
@@ -18,10 +18,10 @@ LINE のテストグループ 1 室でテキストを受信・保存する試作
 | `src/core/retention.js` | 保持期間の削除 |
 | `src/ai/` | AI プロバイダーの差し替え口（`provider.js`）と OpenAI 実装（`openai.js`） |
 | `src/budget/budget.js` | 価格表からの料金計算、月・日の予算の予約と精算 |
-| `migrations/` | D1 のスキーマ（`0001` 基本、`0002` 停止・再開、`0003` AI 解析） |
+| `migrations/` | D1 のスキーマ（`0001` 基本、`0002` 停止・再開、`0003` AI 解析、`0004`〜`0006` 解析モデル、`0007` ログインと権限） |
 | `tests/` / `demo.mjs` / `local.mjs` | Node 内蔵 SQLite を使う接続なしのテスト（架空シナリオ 69 件を含む）とデモ |
 | `smoke.cjs` | ビルド済み Worker と一時 D1（Miniflare）を使う結合確認 |
-| `src/admin/` / `dashboard/` | v0.4 管理ダッシュボード（開発中、架空データのプレビューのみ）。`npm run dashboard:dev` でローカル表示、`npm run dashboard:preview` で本番に配信しない版を上げる。`dashboard/wrangler.toml` で `wrangler deploy` はしない。キャラクター素材は `dashboard/brand/`（[docs/design/v0.4-brand.md](docs/design/v0.4-brand.md)） |
+| `src/admin/` / `dashboard/` | 管理ダッシュボード。本番は LINE ログイン後、本人が参加する会話だけを返す。デモは `dashboard/wrangler.toml` のまま独立（D1 なし）。`dashboard/wrangler.toml` で `wrangler deploy` はしない。詳細は [docs/design/v0.4-auth.md](docs/design/v0.4-auth.md) |
 | `wrangler.toml` | Worker `assistant-garage-test` と D1 `asista-test` の設定 |
 
 ## 環境構築（別の Mac で clone して再現する）
@@ -54,7 +54,7 @@ npx wrangler whoami    # 接続先が okapi3@mac.com のアカウントである
 | 項目 | 値 |
 | --- | --- |
 | Cloudflare アカウント | okapi3@mac.com の個人アカウント |
-| D1 | `asista-test`（APAC、マイグレーション `0001.sql`〜`0006.sql` 適用済み） |
+| D1 | `asista-test`（APAC、マイグレーション `0001.sql`〜`0006.sql` 適用済み。`0007` は準備済みで未適用） |
 | Worker | `assistant-garage-test`（cron `*/5 * * * *`、2026-12-26 からテストグループ限定で `AI_ENABLED="true"`。グループごとの有効化は管理者の `/asista ai on`） |
 | Webhook URL | `https://assistant-garage-test.okapi-community.workers.dev/line/webhook` |
 
@@ -88,6 +88,17 @@ npx wrangler secret list                 # ADMIN_USER_IDS が表示されれば�
 ```
 
 管理者を外すときは、残す ID だけで登録し直します。全員外すときは `npx wrangler secret delete ADMIN_USER_IDS` を実行します。
+
+### LINE ログイン（管理画面）
+
+LINE Login チャネルは Messaging API とは別に、同じ Provider「Garage」へ作ります。手順と Callback URL は [docs/design/v0.4-auth.md](docs/design/v0.4-auth.md) を見てください。チャネルは Developing のままにします。Channel ID と Channel Secret は自分のターミナルで登録します。
+
+```sh
+npx wrangler secret put LINE_LOGIN_CHANNEL_ID
+npx wrangler secret put LINE_LOGIN_CHANNEL_SECRET
+```
+
+ログインできるのは `ADMIN_USER_IDS` に入っている LINE ユーザーだけです。ログインしただけでは、参加していないグループは見えません。
 
 ## LINE との接続手順
 
@@ -182,7 +193,7 @@ npx wrangler d1 execute asista-test --remote --command "SELECT datetime(at/1000,
 npx wrangler d1 execute asista-test --remote --command "SELECT datetime(sent/1000,'unixepoch','+9 hours') AS jst, sender, body FROM memory WHERE withdrawn=0 ORDER BY sent DESC LIMIT 20"
 ```
 
-出力には会話と ID が含まれるため共有しないこと。公開読み取り API はありません（`POST /line/webhook` 以外は 404）。
+出力には会話と ID が含まれるため共有しないこと。管理 API は LINE ログインと会話への参加が無いと 401 または空の一覧になります。Webhook 以外の未定義パスは 404 です。
 
 ## 保存範囲と制約
 

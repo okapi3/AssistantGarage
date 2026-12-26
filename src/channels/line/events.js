@@ -66,7 +66,9 @@ export async function statements(env, e, now) {
     if(/^[a-f0-9]{32}$/.test(env.PAIR_CODE || '') && m.text === '/asista '+env.PAIR_CODE && now-t<300000)
       return [q('INSERT OR IGNORE INTO room(id,gid,started) VALUES(1,?,?)',g,t),
         q(`INSERT OR IGNORE INTO conversations(channel,external_key,created)
-          SELECT 'line',gid,started FROM room WHERE gid=?`,g)];
+          SELECT 'line',gid,started FROM room WHERE gid=?`,g),
+        q(`INSERT OR IGNORE INTO workspace_conversations(workspace_id,conversation_id)
+          SELECT 1, id FROM conversations WHERE channel='line' AND external_key=?`,g)];
     return [];
   }
   return [q(`INSERT OR IGNORE INTO memory(gid,mid,sent,sender,body,job)

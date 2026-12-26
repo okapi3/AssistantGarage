@@ -32,7 +32,8 @@ test('ホーム: 優先度順のセクションと、テンプレートの案内
   assert.ok(titles('unsure').includes('内装業者への日程連絡'));
   assert.equal(h.greeting, 'こんにちは、おかぴさん。');
   assert.equal(h.mood, 'concern');
-  assert.equal(h.message[0], '今日中に対応したいことが 5 件あります。');
+  assert.equal(h.focusTotal, 6);
+  assert.equal(h.message[0], 'アシさんのおすすめが 6 件あります。');
   assert.match(h.message[1], /期限を過ぎている「見積書の再提出」から一緒に片付けましょう/);
   assert.ok(!('note' in h), '開発者向けの説明は設定へ移した');
   assert.deepEqual(h.sections.filter(s => s.collapsed).map(s => s.id), ['their-reply', 'review', 'unsure', 'decisions']);
@@ -167,9 +168,23 @@ test('プレビューの表示時刻: 朝 9:45（JST）より前は 9:45 に寄�
   assert.ok(!JSON.stringify(h).includes('たった今'));
 });
 
-test('本番 Worker は認証が完成するまで /admin を公開しない', async () => {
-  for (const p of ['/admin/', '/admin/api/home', '/admin/api/tasks/1'])
-    assert.equal((await worker.fetch(new Request('https://local.test' + p), {})).status, 404, p);
+test('未ログインの管理 API は実データを返さず 401', async () => {
+  const {fixture} = await import('../local.mjs');
+  const {env} = fixture();
+  for (const p of ['/admin/api/home', '/admin/api/tasks/1', '/admin/api/conversations']) {
+    const r = await worker.fetch(new Request('https://local.test' + p), env);
+    assert.equal(r.status, 401, p);
+    assert.equal((await r.json()).error, 'unauthorized');
+  }
+  assert.equal((await worker.fetch(new Request('https://local.test/'), env)).status, 404);
+  assert.equal((await worker.fetch(new Request('https://local.test/line/webhook'), env)).status, 404);
+});
+
+test('プレビュー Worker: セッション API はデモ扱いで、ログインを始めない', async () => {
+  const {default: preview} = await import('../src/admin/preview.js');
+  const res = await preview.fetch(new Request('https://local.test/admin/api/session'), {ASSETS: {fetch: async () => new Response('asset')}});
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), {authenticated: true, login: false, demo: true});
 });
 
 test('夜中（JST 0 時直後）でも今日・昨日の区切りがずれない', () => {

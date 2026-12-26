@@ -17,3 +17,9 @@ AI_MAX_INPUT_CHARS = "16000"
 binding = "DB"
 database_name = "asista-test"
 database_id = "ebe7acee-ecea-4423-9a77-4a501380ef9a"
+# ダッシュボードの静的ファイル。/admin/api と /admin/auth は Worker が先に処理する。
+[assets]
+directory = "./dashboard/public"
+binding = "ASSETS"
+not_found_handling = "none"
+run_worker_first = ["/admin/api/*", "/admin/auth/*", "/line/*"]
