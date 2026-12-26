@@ -119,6 +119,7 @@ test('新しい会話は AI 無効で始まり、全体スイッチが有効で�
 test('外部への送信先は OpenAI の API だけ（LINE への返信・通知のコードを持たない）',()=>{
  const files=readdirSync('src',{recursive:true}).filter(f=>f.endsWith('.js'));
  const urls=files.flatMap(f=>readFileSync('src/'+f,'utf8').match(/https?:\/\/[^\s'"`)]+/g)??[]);
- assert.deepEqual([...new Set(urls)],['https://api.openai.com/v1/responses']);
- for(const f of files) assert.doesNotMatch(readFileSync('src/'+f,'utf8'),/api\.line\.me|api-data\.line\.me|replyToken/,f);
+ assert.deepEqual([...new Set(urls)].sort(),['https://access.line.me','https://access.line.me/oauth2/v2.1/authorize',
+   'https://api.line.me/oauth2/v2.1/token','https://api.line.me/oauth2/v2.1/verify','https://api.openai.com/v1/responses']);
+ for(const f of files) assert.doesNotMatch(readFileSync('src/'+f,'utf8'),/api-data\.line\.me|replyToken|\/message\/push|\/message\/reply/,f);
 });

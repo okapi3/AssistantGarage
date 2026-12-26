@@ -24,7 +24,7 @@ const scene = new URLSearchParams(location.search).get('scene');
 async function api(path) {
   const url = `api/${path}${scene ? `${path.includes('?') ? '&' : '?'}scene=${encodeURIComponent(scene)}` : ''}`;
   const res = await fetch(url, {headers: {accept: 'application/json'}, credentials: 'same-origin'});
-  if (res.status === 401) throw new Error('ログインが必要です');
+  if (res.status === 401) { location.hash = '#/welcome'; throw new Error('ログインが必要です'); }
   if (res.status === 404) return null;
   if (!res.ok) throw new Error('読み込めませんでした');
   const body = await res.json();
@@ -103,10 +103,10 @@ function renderHome() {
   } else {
     const shown = new Set(d.focus.map(keyOf));
     const focus = h('section', {class: 'block focus'},
-      h('div', {class: 'block-head'}, h('h2', {}, d.late ? '朝に取り掛かること' : '今日やること'),
-        d.focusTotal > 3 ? h('span', {class: 'count'}, `上位 3 件／全 ${d.focusTotal} 件`) : null),
+      h('div', {class: 'block-head'}, h('h2', {}, d.late ? '朝に取り掛かること' : 'アシさんのおすすめ'),
+        d.focusTotal ? h('span', {class: 'count'}, d.focusTotal > 3 ? `上位 3 件／全 ${d.focusTotal} 件` : `${d.focusTotal} 件`) : null),
       d.focus.length ? h('div', {class: 'items'}, d.focus.map((c, i) => item(c, {n: i + 1, why: c.why})))
-        : h('div', {class: 'items'}, h('div', {class: 'item clear'}, svg('m5 12.5 4.5 4.5L19 7.5'), h('span', {}, '今日やることは、すべて片付きました'))));
+        : h('div', {class: 'items'}, h('div', {class: 'item clear'}, svg('m5 12.5 4.5 4.5L19 7.5'), h('span', {}, 'おすすめは、すべて片付きました'))));
     const seg = h('div', {class: 'seg mode', role: 'group', 'aria-label': '表示の切り替え'},
       [['all', '全体'], ['group', '案件別'], ['person', '相手別']].map(([v, label]) =>
         h('button', {type: 'button', 'aria-pressed': String(home.mode === v),
@@ -265,25 +265,33 @@ const views = {
         h('div', {class: 'mood'}, mascot(k, {size: 56}), h('b', {}, label), h('small', {}, MOOD_USE[k]))))),
       h('h2', {class: 'h-block'}, 'アカウント'),
       h('div', {class: 'panel'}, h('dl', {class: 'rows'}, row('名前', d.account.name), row('権限', d.account.role), row('ログイン', d.account.auth))),
+      d.demo ? null : h('button', {type: 'button', class: 'logout', onclick: logout}, 'ログアウト'),
       h('h2', {class: 'h-block'}, 'このアプリについて'),
       h('div', {class: 'panel pad about'},
         h('div', {class: 'about-brand'}, h('img', {src: 'brand/icon-192.png', alt: '', width: 44, height: 44}), h('div', {}, h('b', {}, 'アシさん｜Asista'), h('small', {}, '猫の手、貸します。'))),
         d.about.map(x => h('p', {}, x)),
         h('p', {}, `会話の本文は ${d.retentionDays} 日で自動的に消えます。送信取消された発言は表示しません。`),
-        h('a', {class: 'link', href: '#/welcome'}, 'ログイン画面（デザイン見本）を見る')),
+        d.demo ? h('a', {class: 'link', href: '#/welcome'}, 'ログイン画面（デザイン見本）を見る') : null),
       d.demo ? [h('h2', {class: 'h-block'}, '場面を切り替える（デモ）'),
         h('div', {class: 'scenes'}, [['', 'いまの時刻'], ['morning', '朝'], ['night', '深夜'], ['done', 'すべて完了']].map(([k, label]) =>
           h('a', {class: `chip${(scene ?? '') === k ? ' accent' : ''}`, href: `${k ? `?scene=${k}` : '?'}#/`}, label)))] : null];
   },
   async welcome() {
+    let demo = true;
+    try {
+      const res = await fetch('api/session', {credentials: 'same-origin', headers: {accept: 'application/json'}});
+      if (res.ok) demo = !!(await res.json()).demo;
+    } catch {}
     return h('section', {class: 'welcome'},
       h('img', {class: 'welcome-art', src: 'brand/asista-full.webp', alt: 'アシさん（青い羽の生えたメガネ猫）', width: 220, height: 289}),
       h('h1', {}, 'アシさん', h('small', {}, 'Asista')),
       h('p', {class: 'catch'}, '猫の手、貸します。'),
       h('p', {class: 'lead'}, 'LINE の会話から、あなたのやることと返事を整理する秘書です。'),
-      h('button', {type: 'button', class: 'primary', disabled: true}, 'メールアドレスでログイン'),
-      h('p', {class: 'small'}, 'ログインは Cloudflare Access のワンタイムコードで行います（これはデザイン見本です）。'),
-      h('a', {class: 'link', href: '#/'}, 'ホームに戻る'));
+      demo ? h('a', {class: 'line-login', href: '#/'}, 'LINEでログイン（デモでは使えません）')
+        : h('a', {class: 'line-login', href: 'auth/login'}, 'LINEでログイン'),
+      h('p', {class: 'small'}, demo ? 'これはデザイン見本です。実際のログインは本番の管理画面で行います。'
+        : 'ログインすると、公式アカウントを友だちに追加する選択肢が出ます。グループの閲覧は、そのグループに参加している場合だけです。'),
+      demo ? h('a', {class: 'link', href: '#/'}, 'ホームに戻る') : null);
   }
 };
 const MOOD_USE = {normal: 'ふだん', smile: '朝のあいさつ・うれしいお知らせ', concern: '期限切れ・返事の止まっている件', thinking: '判断に迷っている事項',
@@ -310,6 +318,11 @@ function themeSwitch() {
       h('button', {type: 'button', 'aria-pressed': String(cur === v), onclick: () => set(v)}, label)));
 }
 function applyTheme() { document.documentElement.dataset.theme = localStorage.getItem('asista-theme') ?? 'auto'; }
+async function logout() {
+  await fetch('auth/logout', {method: 'POST', credentials: 'same-origin', headers: {origin: location.origin}});
+  location.hash = '#/welcome';
+  route();
+}
 
 // ---- ルーティング（#/画面/ID?条件） ----
 async function route() {
@@ -328,7 +341,10 @@ async function route() {
     if (nodes) app.replaceChildren(...[nodes].flat(Infinity).filter(Boolean));
   } catch (err) {
     clearTimeout(slow);
-    app.replaceChildren(emptyState('concern', err.message || '読み込めませんでした', '少し時間をおいて、もう一度開いてみてください。'));
+    if ((location.hash || '#/') !== '#/welcome' && /ログイン/.test(err.message || '')) {
+      const nodes = await views.welcome();
+      app.replaceChildren(...[nodes].flat(Infinity).filter(Boolean));
+    } else app.replaceChildren(emptyState('concern', err.message || '読み込めませんでした', '少し時間をおいて、もう一度開いてみてください。'));
   }
   window.scrollTo(0, 0);
   if (key !== 'home') app.focus({preventScroll: true});

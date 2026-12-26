@@ -21,6 +21,10 @@ export default {
     if (env.DB) return new Response('misconfigured', {status: 500});
     const url = new URL(req.url);
     if (url.pathname === '/' || url.pathname === '/admin') return Response.redirect(new URL('/admin/', url), 302);
+    if (url.pathname === '/admin/api/session' && req.method === 'GET') {
+      return new Response(JSON.stringify({authenticated: true, login: false, demo: true}), {status: 200,
+        headers: {'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow'}});
+    }
     if (url.pathname.startsWith('/admin/api/')) {
       const {now, data} = pickScene(Date.now(), url.searchParams.get('scene'));
       return handleApi(req, {load: () => data, now, demo: true});

@@ -42,34 +42,35 @@ const EVENT_LABEL = {start: '着手', work_done: '作業完了', request_review:
 const CONF = c => c >= 0.85 ? '高' : c >= 0.7 ? '中' : '低';
 
 export function createModel(d, now) {
-  const me = d.me.alias;
+  const aliasOf = conv => d.me.aliases?.[conv] ?? d.me.alias ?? null;
+  const isMe = (conv, alias) => !!alias && alias === aliasOf(conv);
   const today = dayOf(now);
   const group = id => d.groups.find(g => g.id === id);
   const groupName = id => group(id)?.name ?? '不明なグループ';
-  const person = (conv, alias) => !alias ? '未定' : alias === me ? 'あなた' : d.people[conv]?.[alias] ?? alias;
+  const person = (conv, alias) => !alias ? '未定' : isMe(conv, alias) ? 'あなた' : d.people[conv]?.[alias] ?? alias;
   const latestSummary = conv => d.summaries.filter(s => s.conversation_id === conv).sort((a, b) => b.created - a.created)[0] ?? null;
   const progress = t => {
     if (t.status === 'cancelled') return 'cancelled';
-    if (t.stage === 'accepted' && t.assignee === me) return 'accepted';
-    return progressFor(me, t);
+    if (t.stage === 'accepted' && isMe(t.conversation_id, t.assignee)) return 'accepted';
+    return progressFor(aliasOf(t.conversation_id), t);
   };
 
   // partner: 自分から見た相手（相手別の表示に使う。自分だけのタスク・決定事項は null）
-  const other = (conv, alias) => alias && alias !== me ? person(conv, alias) : null;
+  const other = (conv, alias) => alias && !isMe(conv, alias) ? person(conv, alias) : null;
   const taskCard = t => {
     const due = dueOf(t, now), p = progress(t);
     return {type: 'task', id: t.id, href: `#/task/${t.id}`, title: t.title, group: groupName(t.conversation_id), groupId: t.conversation_id,
-      who: t.assignee === me ? (t.requester && t.requester !== me ? `${person(t.conversation_id, t.requester)}から` : '自分のタスク')
+      who: isMe(t.conversation_id, t.assignee) ? (t.requester && !isMe(t.conversation_id, t.requester) ? `${person(t.conversation_id, t.requester)}から` : '自分のタスク')
         : `${person(t.conversation_id, t.assignee)}が担当`,
-      partner: other(t.conversation_id, t.assignee === me ? t.requester : t.assignee),
+      partner: other(t.conversation_id, isMe(t.conversation_id, t.assignee) ? t.requester : t.assignee),
       due: due.label, dueLevel: due.level, progress: STAGE_LABEL[p] ?? p, progressKey: p,
       unsure: !!t.needs_confirmation};
   };
   const requestCard = r => ({type: 'request', id: r.id, href: `#/request/${r.id}`, title: r.title, group: groupName(r.conversation_id), groupId: r.conversation_id,
-    who: r.addressee === me ? `${person(r.conversation_id, r.requester)}から` : `${person(r.conversation_id, r.addressee)}の返事待ち`,
-    partner: other(r.conversation_id, r.addressee === me ? r.requester : r.addressee),
-    due: relTime(r.created, now), dueLevel: 'none', progress: r.addressee === me ? '返事をする' : '返事待ち',
-    progressKey: r.addressee === me ? 'my_reply' : 'their_reply', unsure: !!r.needs_confirmation});
+    who: isMe(r.conversation_id, r.addressee) ? `${person(r.conversation_id, r.requester)}から` : `${person(r.conversation_id, r.addressee)}の返事待ち`,
+    partner: other(r.conversation_id, isMe(r.conversation_id, r.addressee) ? r.requester : r.addressee),
+    due: relTime(r.created, now), dueLevel: 'none', progress: isMe(r.conversation_id, r.addressee) ? '返事をする' : '返事待ち',
+    progressKey: isMe(r.conversation_id, r.addressee) ? 'my_reply' : 'their_reply', unsure: !!r.needs_confirmation});
   const ballCard = b => ({type: 'ball', id: b.id, href: `#/conversation/${b.conversation_id}`, title: b.about, group: groupName(b.conversation_id),
     groupId: b.conversation_id, who: '会話の流れから', partner: null, due: relTime(b.created, now), dueLevel: 'none', progress: '返事をする',
     progressKey: 'my_reply', unsure: false});
@@ -79,18 +80,18 @@ export function createModel(d, now) {
     unsure: f.state !== 'confirmed' || !!f.needs_confirmation});
 
   const live = d.tasks.filter(isUnresolved);
-  const mine = live.filter(t => t.assignee === me && t.status === 'open');
+  const mine = live.filter(t => isMe(t.conversation_id, t.assignee) && t.status === 'open');
   const byDue = (a, b) => (a.due_date ?? '9999') .localeCompare(b.due_date ?? '9999') || a.created - b.created;
   const overdue = mine.filter(t => t.due_date && t.due_date < today && !t.needs_confirmation).sort(byDue);
   const dueToday = mine.filter(t => t.due_date === today && !t.needs_confirmation).sort(byDue);
   const openReq = d.requests.filter(r => r.status === 'awaiting_reply' || r.status === 'received');
-  const myReplies = [...openReq.filter(r => r.addressee === me && !r.needs_confirmation).sort((a, b) => a.created - b.created)];
-  const aiBalls = d.balls.filter(b => b.status === 'active' && b.origin === 'ai' && b.kind === 'reply' && b.holder === me);
+  const myReplies = [...openReq.filter(r => isMe(r.conversation_id, r.addressee) && !r.needs_confirmation).sort((a, b) => a.created - b.created)];
+  const aiBalls = d.balls.filter(b => b.status === 'active' && b.origin === 'ai' && b.kind === 'reply' && isMe(b.conversation_id, b.holder));
   const myWork = mine.filter(t => !overdue.includes(t) && !dueToday.includes(t) && !t.needs_confirmation).sort(byDue);
-  const theirReplies = openReq.filter(r => r.requester === me && r.addressee && r.addressee !== me && !r.needs_confirmation)
+  const theirReplies = openReq.filter(r => isMe(r.conversation_id, r.requester) && r.addressee && !isMe(r.conversation_id, r.addressee) && !r.needs_confirmation)
     .sort((a, b) => a.created - b.created);
-  const review = live.filter(t => t.stage === 'awaiting_review' && (t.requester === me || t.assignee === me))
-    .sort((a, b) => (a.requester === me ? 0 : 1) - (b.requester === me ? 0 : 1) || b.updated - a.updated);
+  const review = live.filter(t => t.stage === 'awaiting_review' && (isMe(t.conversation_id, t.requester) || isMe(t.conversation_id, t.assignee)))
+    .sort((a, b) => (isMe(a.conversation_id, a.requester) ? 0 : 1) - (isMe(b.conversation_id, b.requester) ? 0 : 1) || b.updated - a.updated);
   const unsure = [
     ...live.filter(t => t.needs_confirmation).map(t => ({item: t, card: taskCard(t), reason: taskReason(t)})),
     ...openReq.filter(r => r.needs_confirmation).map(r => ({item: r, card: requestCard(r), reason: '返事が必要かどうか、はっきりしません'})),
@@ -108,8 +109,8 @@ export function createModel(d, now) {
     return 'AI の確信度が低めです';
   }
 
-  // 今日やること: 期限切れ → 今日まで → 自分の返事 → 確認をお願いされた件 → 期限の近い作業。上位 3 件を出す。
-  const myReview = review.filter(t => t.requester === me);
+  // アシさんのおすすめ: 期限切れ → 今日まで → 自分の返事 → 確認をお願いされた件 → 期限の近い作業。上位 3 件を出す。
+  const myReview = review.filter(t => isMe(t.conversation_id, t.requester));
   const soonWork = myWork.filter(t => t.due_date && t.due_date <= shift(today, 1));
   const focus = [
     ...overdue.map(t => ({...taskCard(t), why: '期限切れ'})),
@@ -119,9 +120,8 @@ export function createModel(d, now) {
     ...myReview.map(t => ({...taskCard(t), why: '確認する'})),
     ...soonWork.map(t => ({...taskCard(t), why: '明日まで'}))
   ];
-  const urgent = overdue.length + dueToday.length + myReplies.length + aiBalls.length;
   const staleReply = myReplies.find(r => now - r.created > DAY);
-  const doneToday = d.tasks.filter(t => t.assignee === me && t.status === 'done' && !isUnresolved(t) && dayOf(t.updated) === today).length;
+  const doneToday = d.tasks.filter(t => isMe(t.conversation_id, t.assignee) && t.status === 'done' && !isUnresolved(t) && dayOf(t.updated) === today).length;
 
   // アシさんの表情と案内文。テンプレートだけで作り、利用者を責めない。深夜は急がない仕事を朝に回す。
   function assistant() {
@@ -136,7 +136,7 @@ export function createModel(d, now) {
     if (isLate(now)) {
       if (overdue.length) lines.push(hourOf(now) < 5 ? `昨日からの持ち越しが ${overdue.length} 件ありますが、急ぎでなければ朝に取り掛かりましょう。`
         : `期限を過ぎているものが ${overdue.length} 件ありますが、急ぎでなければ明日の朝に取り掛かりましょう。`);
-      else if (urgent) lines.push(`今日対応したいことは ${urgent} 件ありますが、朝からで十分間に合います。`);
+      else if (focus.length) lines.push(`アシさんのおすすめは ${focus.length} 件ありますが、朝からで十分間に合います。`);
       else lines.push('急ぎの用事はありません。');
       lines.push('今夜はゆっくり休んでくださいね。');
       return {mood: 'sleepy', greeting: `${name}さん、遅くまでお疲れさまです。`, lines};
@@ -148,12 +148,12 @@ export function createModel(d, now) {
       lines.push('猫の手が必要なときは、いつでもどうぞ。');
       return {mood: 'done', greeting: hello, lines};
     }
-    if (urgent >= 6) {
-      lines.push(`今日対応したいことは ${urgent} 件と、少し多めです。全部を一度に抱えなくて大丈夫。まずは上の 3 件から進めましょう。`);
+    if (focus.length >= 7) {
+      lines.push(`アシさんのおすすめは ${focus.length} 件と、少し多めです。全部を一度に抱えなくて大丈夫。まずは上の 3 件から進めましょう。`);
       lines.push('猫の手でよければ、いくらでもお貸しします。');
-      return {mood: overdue.length ? 'concern' : 'normal', greeting: hello, lines};
+      return {mood: overdue.length ? 'concern' : hourOf(now) < 11 ? 'smile' : 'normal', greeting: hello, lines};
     }
-    lines.push(urgent ? `今日中に対応したいことが ${urgent} 件あります。` : `今日の締め切りはありません。確認をお願いされている件が ${myReview.length} 件あります。`);
+    lines.push(`アシさんのおすすめが ${focus.length} 件あります。`);
     if (staleReply && !overdue.length) {
       lines.push(`${other(staleReply.conversation_id, staleReply.requester) ?? '相手の方'}への返事（${staleReply.title}）が昨日から止まっています。ひと言だけでも返しておくと安心です。`);
       return {mood: 'concern', greeting: hello, lines};
@@ -183,8 +183,8 @@ export function createModel(d, now) {
     },
     tasks(view = 'mine') {
       const sets = {
-        mine: live.filter(t => t.assignee === me).sort(byDue),
-        theirs: live.filter(t => t.assignee !== me).sort(byDue),
+        mine: live.filter(t => isMe(t.conversation_id, t.assignee)).sort(byDue),
+        theirs: live.filter(t => !isMe(t.conversation_id, t.assignee)).sort(byDue),
         review,
         done: d.tasks.filter(t => !isUnresolved(t) && t.status !== 'invalidated').sort((a, b) => b.updated - a.updated)
       };
@@ -243,7 +243,7 @@ export function createModel(d, now) {
       const sum = (xs, k) => xs.reduce((s, x) => s + (x[k] ?? 0), 0);
       const todayRows = rows.filter(u => dayOf(u.created) === today), monthRows = rows.filter(u => dayOf(u.created).startsWith(month));
       return {
-        account: {name: d.me.name, auth: d.demo ? 'デモ表示（ログインなし）' : 'Cloudflare Access', role: 'オーナー'},
+        account: {name: d.me.name, auth: d.demo ? 'デモ表示（ログインなし）' : (d.auth ?? 'LINE ログイン'), role: 'オーナー'},
         ai: {global: d.aiGlobal, monthly: d.budget.monthly, daily: d.budget.daily},
         usage: {today: sum(todayRows, 'cost_usd'), month: sum(monthRows, 'cost_usd'),
           remainingMonth: Math.max(0, d.budget.monthly - sum(monthRows, 'cost_usd')), remainingToday: Math.max(0, d.budget.daily - sum(todayRows, 'cost_usd')),
@@ -270,7 +270,7 @@ export function createModel(d, now) {
       const m = d.messages.find(x => x.mid === mid && x.conversation_id === conv);
       if (!m || m.sent < limit) hidden.expired++;
       else if (m.withdrawn || m.body == null) hidden.withdrawn++;
-      else shown.push({who: person(conv, m.sender), mine: m.sender === me, body: m.body, at: relTime(m.sent, now), sent: m.sent});
+      else shown.push({who: person(conv, m.sender), mine: isMe(conv, m.sender), body: m.body, at: relTime(m.sent, now), sent: m.sent});
     }
     return {messages: shown.sort((a, b) => a.sent - b.sent).map(({sent, ...m}) => m), hidden};
   }
