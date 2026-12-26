@@ -22,8 +22,8 @@
 - 2026-12-26、v0.4.0 管理ダッシュボードの開発が承認された（当初は Access のメールのワンタイムコード、本人だけ、`/admin`、閲覧のみ、スマートフォン優先）。架空データだけのフロントエンドとプレビューまで完了。詳細は [docs/design/v0.4-dashboard.md](design/v0.4-dashboard.md) の「10. 実装状況」、画面は [docs/design/screenshots/v0.4/](design/screenshots/v0.4/)。
   - 同日、公式キャラクター（青い羽の生えたメガネ猫）とキャッチコピー「猫の手、貸します。」を組み込み、ホームを改善（表情 6 種の切り替え、上位 3 件、絞り込み、案件別・相手別、折りたたみ、縦の長さ 3660px → 1511px）。詳細と変更前後の比較は [docs/design/v0.4-brand.md](design/v0.4-brand.md)。
   - プレビュー（最新）: `https://ab0a74c0-assistant-garage-test.okapi-community.workers.dev/admin/`（版 `ab0a74c0-5779-4bc5-b334-fce46f025b27`）。変更前の版 `https://b3f641c7-assistant-garage-test.okapi-community.workers.dev/admin/` も残っている。どちらも本番に配信しない版、D1 なし、架空データのみ。上げ直しは `npm run dashboard:preview`、場面は `?scene=day|morning|night|done`
-- 2026-12-26、ダッシュボードのデザインが承認され、認証を LINE ログインに変更して実データ接続を実装し、[PR #12](https://github.com/okapi3/AssistantGarage/pull/12) で main にマージした（`1b830e6`）。**本番へのデプロイと移行 0007 の適用、LINE ログイン用チャネルの作成はまだ。** 設定が揃うまで本番 Worker は従来どおり（現行デプロイは v0.3.2）。詳細は [docs/design/v0.4-auth.md](design/v0.4-auth.md)。
-- `npm run check`（テスト 184 件、デモ、Wrangler ビルド、Miniflare D1 での結合確認、ダッシュボードのビルド）が通る。
+- 2026-12-26、ダッシュボードのデザインが承認され、認証を LINE ログインに変更して実データ接続を実装し、[PR #12](https://github.com/okapi3/AssistantGarage/pull/12) で main にマージした（`1b830e6`）。同日、MUSE が LINE Login チャネル `2013437060` を作成し、公式アカウントと連携した（Developing のまま）。正式な Callback は `/admin/auth/callback`。Channel ID は環境変数、Secret 名は `LINE_LOGIN_CHANNEL_SECRET`。**Secret の登録、移行 0007 の適用、本番デプロイはまだ。** 設定が揃うまで本番 Worker は従来どおり（現行デプロイは v0.3.2）。詳細は [docs/design/v0.4-auth.md](design/v0.4-auth.md)。
+- `npm run check`（テスト 187 件、デモ、Wrangler ビルド、Miniflare D1 での結合確認、ダッシュボードのビルド）が通る。
 - Cloudflare テスト環境は okapi3@mac.com の個人アカウント。
 
 | 項目 | 値 |
@@ -32,7 +32,7 @@
 | Worker | `assistant-garage-test`、現行バージョン ID `920dc1fe-16e8-4a75-92ea-1fef54450255`（2026-12-26 00:24 JST、main `58fae8a`、v0.3.2、`AI_ENABLED="true"`）。前の版は `f9e519ab-dbb3-4566-b9c9-d3b3f9f113de`（00:06、v0.3.1） |
 | Cron | `*/5 * * * *`（清掃と解析。重い清掃は毎時 15 分のみ） |
 | Webhook URL | `https://assistant-garage-test.okapi-community.workers.dev/line/webhook` |
-| 秘密値（名前のみ） | `LINE_CHANNEL_SECRET`・`ADMIN_USER_IDS`・`OPENAI_API_KEY`・`ID_HASH_KEY` 登録済み。`PAIR_CODE` 削除済み。`LINE_LOGIN_CHANNEL_ID`・`LINE_LOGIN_CHANNEL_SECRET` は未登録。`ID_HASH_KEY` は 2026-12-25 にユーザーの明示指示でエージェントが `openssl rand -hex 32` をパイプで登録（値は画面・ファイルに出していない。一度決めたら変えない） |
+| 秘密値（名前のみ） | `LINE_CHANNEL_SECRET`・`ADMIN_USER_IDS`・`OPENAI_API_KEY`・`ID_HASH_KEY` 登録済み。`PAIR_CODE` 削除済み。`LINE_LOGIN_CHANNEL_SECRET` は未登録（MUSE が登録予定）。`LINE_LOGIN_CHANNEL_ID` は秘密値ではなく環境変数。`ID_HASH_KEY` は 2026-12-25 にユーザーの明示指示でエージェントが `openssl rand -hex 32` をパイプで登録（値は画面・ファイルに出していない。一度決めたら変えない） |
 | AI の状態 | 2026-12-26 00:24 JST に `ai_settings.enabled='1'` に変更（変更前の復元ポイント `000000a7-00000000-0000514c-697ed929e46cec131d5b1d3a8cd3c977`、15:24:20 UTC）。上限は月 $3・日 $0.2 のまま。会話 1 件は `ai_enabled=0`（管理者の `/asista ai on` 待ち）。保存済みの発言 6 件はすべて解析対象外（`job=0`）。解析ジョブ・使用量は 0 件 |
 | ダッシュボードのプレビュー | 最新 `ab0a74c0-5779-4bc5-b334-fce46f025b27`（2026-12-26 01:22 JST、キャラクター組み込み後）、変更前 `b3f641c7-6e38-413e-82d9-609526a60f48`（00:51 JST）。`dashboard/wrangler.toml`、本番に配信しない、D1 なし、架空データのみ。この設定で `wrangler deploy` しない |
 | 検証用の版 | v0.2 系の `f9ebf998-…`・`71d7c69c-…`・`eefae479-…`、v0.3.0 の `46255d24-…`（修正前）・`7f304cb1-…`（修正後）。いずれも本番に配信していない、D1 なし。トークンは削除済みで、利用期限（遅いもので 2026-12-26 02:05 頃）後は 410 を返す |
@@ -57,7 +57,8 @@ v0.2.0 デプロイ時の確認（2026-12-25）:
 LINE 側（MUSE 担当、設定済み）:
 
 - 公式アカウント「アシさん｜Asista」（Basic ID `@230gpawl`）
-- Provider「Garage」（ID `2005999972`）、Channel ID `2013414798`、Messaging API 有効
+- Provider「Garage」（ID `2005999972`）、Messaging API Channel ID `2013414798`
+- LINE Login Channel ID `2013437060`（Developing、公式アカウント連携済み）。Callback は `https://assistant-garage-test.okapi-community.workers.dev/admin/auth/callback`
 
 ## v0.2.0 の設計メモ
 
@@ -86,7 +87,7 @@ LINE 側（MUSE 担当、設定済み）:
    - `SELECT period, limit_usd, spent_usd, reserved_usd FROM ai_budget ORDER BY period DESC LIMIT 4`
    - `SELECT count(*) FROM tasks` などの件数のみ
 3. v0.4.0 の本番反映（設定が揃ってから）:
-   - okapi / MUSE: LINE Login チャネルを Provider `2005999972` に新規作成（Developing のまま）。Callback URL と公式アカウントのリンクは [docs/design/v0.4-auth.md](design/v0.4-auth.md)。Channel ID と Channel Secret を `wrangler secret put` で登録する。
+   - MUSE: LINE Developers の Callback URL に `https://assistant-garage-test.okapi-community.workers.dev/admin/auth/callback` を登録する。Cloudflare に `LINE_LOGIN_CHANNEL_SECRET` を登録する。`LINE_CHANNEL_SECRET` は上書きしない。
    - そのあと（エージェント、main から）: バックアップ、移行 0007 の適用、デプロイ。未ログインでは API が 401 のままなので、秘密値が無いあいだ実データは出ない。
    - okapi: 自分の LINE でログインし、テストグループだけが見えることを確認する。中身は報告に書かない。
 4. 残る精度の課題（詳細は [docs/eval/2026-12-25-v0.3.0-real-api.md](eval/2026-12-25-v0.3.0-real-api.md)）:

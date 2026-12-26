@@ -91,10 +91,9 @@ npx wrangler secret list                 # ADMIN_USER_IDS が表示されれば�
 
 ### LINE ログイン（管理画面）
 
-LINE Login チャネルは Messaging API とは別に、同じ Provider「Garage」へ作ります。手順と Callback URL は [docs/design/v0.4-auth.md](docs/design/v0.4-auth.md) を見てください。チャネルは Developing のままにします。Channel ID と Channel Secret は自分のターミナルで登録します。
+LINE Login チャネルは Messaging API とは別に、同じ Provider「Garage」へ作ります。手順と Callback URL は [docs/design/v0.4-auth.md](docs/design/v0.4-auth.md) を見てください。チャネルは Developing のままにします。Channel ID は `wrangler.toml` の `LINE_LOGIN_CHANNEL_ID`、Channel Secret は `LINE_LOGIN_CHANNEL_SECRET` です。既存の `LINE_CHANNEL_SECRET` は上書きしません。
 
 ```sh
-npx wrangler secret put LINE_LOGIN_CHANNEL_ID
 npx wrangler secret put LINE_LOGIN_CHANNEL_SECRET
 ```
 
