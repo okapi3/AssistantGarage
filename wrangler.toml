@@ -13,6 +13,8 @@ AI_MODEL = "gpt-6-luna"
 AI_EFFORT = "low"
 AI_MAX_OUTPUT_TOKENS = "2000"
 AI_MAX_INPUT_CHARS = "16000"
+# LINE Login の Channel ID。秘密値ではない。Channel Secret は LINE_LOGIN_CHANNEL_SECRET で別登録する。
+LINE_LOGIN_CHANNEL_ID = "2013437060"
 [[d1_databases]]
 binding = "DB"
 database_name = "asista-test"

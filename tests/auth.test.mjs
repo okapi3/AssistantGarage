@@ -63,7 +63,13 @@ test('ログイン開始: PKCE・state・nonce・友だち追加を付け、秘�
   loginEnv(env);
   const res = await worker.fetch(new Request('https://local.test/admin/auth/login'), env);
   const loc = res.headers.get('location');
+  const q = new URL(loc).searchParams;
+  assert.equal(q.get('redirect_uri'), 'https://local.test/admin/auth/callback');
+  assert.equal(q.get('scope'), 'openid profile');
+  assert.equal(q.get('bot_prompt'), 'normal');
+  assert.equal(q.get('client_id'), '1234567890');
   assert.doesNotMatch(loc, /login-secret|ID_HASH/);
+  assert.equal((await worker.fetch(new Request('https://local.test/auth/line/callback'), env)).status, 404);
   const set = res.headers.getSetCookie?.()[0] ?? res.headers.get('set-cookie');
   assert.match(set, /HttpOnly/);
   assert.match(set, /SameSite=Lax/);

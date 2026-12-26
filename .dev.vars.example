@@ -10,6 +10,6 @@ ADMIN_USER_IDS=
 ID_HASH_KEY=
 # OpenAI API キー。ローカルでは空のままにする（空なら外部 AI は呼ばれない）。
 OPENAI_API_KEY=
-# LINE ログイン用チャネル（Messaging API とは別。同じ Provider に作る）。値は自分で入れる。
-LINE_LOGIN_CHANNEL_ID=
+# LINE ログイン用 Channel Secret。Channel ID は wrangler.toml の環境変数。
+# ローカルで ID を差し替えるときだけ LINE_LOGIN_CHANNEL_ID を書く。
 LINE_LOGIN_CHANNEL_SECRET=
